@@ -20,7 +20,7 @@ from audio.stt import stt
 from audio.tts import tts
 from audio.vad import StreamingVAD
 from audio import endpoint, output_watch
-from audio.wake import barge, name_in, spoken_about, strip_wake_name, wake
+from audio.wake import WAKE_CLOSER_S, barge, name_in, spoken_about, strip_wake_name, wake
 from audio.sounds import PALETTE
 from audio.speech_text import clean_for_speech, strip_markdown
 import clarify
@@ -3743,6 +3743,26 @@ class Orchestrator:
             return False, heard
         if name_in(heard):
             return True, heard
+        # LISTEN AGAIN, CLOSER, BEFORE SAYING NO. For six days (2026-11-21 to
+        # 11-26) every wake was rejected - 20 of 20 - and on the 26th he said
+        # the name twice at a dark screen and nothing happened. The kept clips
+        # show why: the name is the last second of a 2.5 s window, after 1.7 s
+        # of room noise, and on that the recogniser wrote '' and 'Yeah.'. The
+        # SAME audio cut to its last 1.5 s reads 'Hey Jarvis.' and 'Jarvis.'
+        # every time, and none of the television clips gains his name by it.
+        # The model fires as the name ends, so the name is at the END.
+        for tail in WAKE_CLOSER_S:
+            try:
+                near = (await asyncio.wait_for(
+                    stt.transcribe(audio[-int(MIC_RATE * tail):]), timeout=1.5) or "").strip()
+            except Exception:
+                log.warning("could not take a closer listen to the wake (%.2f) - letting it through",
+                            score, exc_info=True)
+                return True, heard
+            if name_in(near):
+                log.info("wake (%.2f) stands on a closer listen: %r in the last %.1f s (the whole "
+                         "window read %r)", score, near[:60], tail, heard[:60])
+                return True, near
         # KEEP THE AUDIO. On 2026-10-27 15:54 two wakes in a row were rejected
         # as 'Drivers.' and 'Claude.' while he stood at a dark screen saying
         # his name; the log could not say whether the microphone was garbled

@@ -106,6 +106,54 @@ def main() -> int:
     store = (ROOT.parent / "src" / "state" / "store.ts").read_text(encoding="utf-8")
     check("the HUD says it plainly", "thought I heard my name; I hadn't" in store)
 
+    print("\n-- he said the name twice at a dark screen and nothing happened (2026-11-26) --")
+    import asyncio as _aio
+    import numpy as _np
+    import orchestrator as OM
+    from audio import wake as WK
+    check("a closer listen is to the END of the window, a second and a half then one",
+          WK.WAKE_CLOSER_S == (1.5, 1.0))
+    R = OM.MIC_RATE
+    clip = _np.zeros(int(R * 2.5), dtype=_np.float32)
+    o = OM.Orchestrator.__new__(OM.Orchestrator)
+    kept = []
+
+    def listen(by_len):
+        asked = []
+
+        class FakeSTT:
+            async def transcribe(self, audio):
+                asked.append(round(len(audio) / R, 1))
+                got = by_len.get(round(len(audio) / R, 1), "")
+                if isinstance(got, Exception):
+                    raise got
+                return got
+        real_stt, real_save = OM.stt, WK.save_rejected_wake
+        OM.stt = FakeSTT()
+        WK.save_rejected_wake = lambda *a, **k: kept.append(1) or None
+        try:
+            return _aio.run(o._name_heard(clip, 0.98)), asked
+        finally:
+            OM.stt, WK.save_rejected_wake = real_stt, real_save
+
+    (ok, heard), asked = listen({2.5: "Hey Jarvis."})
+    check("his name in the whole window: it stands, on one listen", ok and asked == [2.5], (ok, heard, asked))
+    (ok, heard), asked = listen({2.5: "Yeah.", 1.5: "Hey Jarvis."})
+    check("the real one: 'Yeah.' from the window, 'Hey Jarvis.' from its last 1.5 s - he is HEARD",
+          ok and heard == "Hey Jarvis." and asked == [2.5, 1.5], (ok, heard, asked))
+    (ok, heard), asked = listen({2.5: "", 1.5: "", 1.0: "In Jarvis."})
+    check("...or from its last second", ok and asked == [2.5, 1.5, 1.0], (ok, heard, asked))
+    n_kept = len(kept)
+    (ok, heard), asked = listen({2.5: "Architect.", 1.5: "Architect.", 1.0: ""})
+    check("the television is still turned away - every listen, and no name in any",
+          ok is False and heard == "Architect." and asked == [2.5, 1.5, 1.0], (ok, heard, asked))
+    check("...and its audio is still kept to be listened to", len(kept) == n_kept + 1, kept)
+    (ok, heard), asked = listen({2.5: "and then Jarvis said the scanner was fine"})
+    check("talked ABOUT is still not a wake, and is not listened to again",
+          ok is False and asked == [2.5], (ok, asked))
+    (ok, heard), asked = listen({2.5: "Yeah.", 1.5: RuntimeError("recogniser fell over")})
+    check("a closer listen that fails lets him through - never the reason he is not heard", ok is True, ok)
+
     print("\n-- the real recogniser, on real audio --")
     voices = Path(os.path.expandvars(r"%APPDATA%\JARVIS\voices\kokoro"))
     if not (voices / "kokoro-v1.0.onnx").exists():

@@ -5914,3 +5914,21 @@ JARVIS had no language model that whole time and never said so.
   about:blank (its gpu-process in software mode, same broken driver). It now
   launches with `--disable-gpu` (measured 100% -> 0%, pages read the same).
   Gate: test_faster.py. Liveness probes 09:09 and 09:19 passed, no reloads.
+
+### 2026-11-26 - said the name twice at a dark screen, nothing happened
+
+From the real log: the wake model heard him both times (0.62, 0.98) and the name
+check threw both out ('' and 'Yeah.'). All 20 wakes from 11-21 to 11-26 were
+rejected. The kept clips (logs/rejected_wakes) show the name clearly, as the last
+second of the 2.5 s window after ~1.7 s of room noise; Parakeet misreads that, and
+reads the SAME audio cut to its last 1.5 s as 'Hey Jarvis.' / 'Jarvis.' every time.
+None of the four television clips gains his name at any trim.
+
+- `orchestrator._name_heard`: when the whole window has no name, the last 1.5 s
+  and then the last 1.0 s are transcribed (`audio.wake.WAKE_CLOSER_S`) before a
+  rejection. A failed closer listen lets him through. Accepted-first-time wakes
+  cost nothing extra.
+- Gate: tests/test_wake_verify.py "he said the name twice at a dark screen".
+- Checked with the real recogniser on his two real clips: accepted 3 of 3; the
+  television clips still rejected. NOT yet confirmed by him speaking to it.
+- `.agent/scripts/grab_wakes.cmd` copies the kept clips out for listening.

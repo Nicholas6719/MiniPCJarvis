@@ -166,6 +166,11 @@ def spoken_about(text: str) -> bool:
     return False
 
 
+# When the whole 2.5 s window does not read as his name, the end of it is
+# listened to again on its own, at these lengths (see Orchestrator._name_heard).
+WAKE_CLOSER_S = (1.5, 1.0)
+
+
 def name_in(text: str) -> bool:
     """Is his name anywhere in this transcript, as Parakeet tends to write it?"""
     return any(_is_name(w) for w in re.findall(r"[a-z]+", (text or "").lower()))
