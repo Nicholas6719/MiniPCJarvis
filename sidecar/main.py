@@ -101,6 +101,8 @@ async def lifespan(app: FastAPI):
     diagnostics.register_all()    # "run diagnostics" (E.V., 2026-12-03)
     from tools import lab
     lab.register_all()            # "test it" after a render, and the failure log (E.V.)
+    import body
+    body.register_all()           # "how am I doing" against his own normal (E.V.)
     from tools import site_tools
     site_tools.register_all()     # "find me X on Amazon" opens it where he can see it (2026-09-22)
     from tools import text_tools

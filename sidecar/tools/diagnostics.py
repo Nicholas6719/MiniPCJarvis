@@ -132,13 +132,31 @@ def check_machine() -> tuple[str, str, str]:
     return OK, "machine", f"memory is at {int(vm.percent)} percent and drive C has plenty of room"
 
 
+def check_icloud() -> tuple[str, str, str]:
+    """His calendar, Reminders and (since 2026-12-03) his watch all ride this.
+    It failed silently for weeks before anyone looked."""
+    import icloud
+    st = icloud.status()
+    if not st.get("connected"):
+        return OK, "icloud", "iCloud isn't connected, so I don't have your calendar"
+    err = str(st.get("last_error") or "")
+    if err and float(st.get("last_error_at") or 0) >= float(st.get("last_ok") or 0):
+        if "refused" in err.lower():
+            return FAULT, "icloud", ("Apple is refusing my iCloud sign-in, so your calendar, Reminders and watch "
+                                     "readings aren't reaching me - the app-specific password needs replacing")
+        return WARN, "icloud", "I couldn't reach iCloud on the last try"
+    if not st.get("last_ok"):
+        return OK, "icloud", "iCloud hasn't synced yet since I started"
+    return OK, "icloud", f"your calendar synced {_ago(time.time() - float(st['last_ok']))} ago"
+
+
 def check_temperatures() -> tuple[str, str, str]:
     from tools import thermals
     return thermals.diagnostic()
 
 
 CHECKS: list[Callable[[], tuple[str, str, str] | Awaitable[tuple[str, str, str]]]] = [
-    check_model, check_wake, check_microphone, check_scanner, check_machine, check_temperatures]
+    check_model, check_wake, check_microphone, check_scanner, check_icloud, check_machine, check_temperatures]
 
 
 async def run() -> dict:
@@ -165,7 +183,7 @@ def report(results: list[tuple[str, str, str]]) -> str:
         return f"All systems normal, sir. {lines[0].upper() + lines[1:]}." if lines else "All systems normal, sir."
     n = len(bad)
     head = ("One thing needs attention, sir: " if n == 1 else f"{n} things need attention, sir. ")
-    body = (bad[0][2][0].upper() + bad[0][2][1:] + ".") if n == 1 else \
+    body = (bad[0][2] + ".") if n == 1 else \
         " ".join(f"{t[0].upper() + t[1:]}." for _, _, t in bad)
     tail = " Everything else is normal." if good else ""
     return head + body + tail

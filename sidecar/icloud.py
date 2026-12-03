@@ -327,7 +327,54 @@ def _calendar_data(xml: str) -> str:
 
 # -------------------------------------------------------------------- sync
 _state = {"last_ok": 0.0, "last_error": "", "last_error_at": 0.0, "calendars": None,
-          "events": 0, "reminders": 0}
+          "events": 0, "reminders": 0, "refused_logged_at": 0.0, "health_events": 0}
+
+# HIS WATCH, BY WAY OF HIS CALENDAR (E.V., 2026-12-03). The Telegram road for
+# health data could never have worked: a Shortcut calling the Bot API's
+# sendMessage posts AS THE BOT, and a bot is never handed its own messages by
+# getUpdates. Adding a calendar event needs no confirmation on the phone and no
+# token there at all, and this sync already reads his calendars - so a daily
+# Shortcut writes the readings as JSON into the notes of an event in a calendar
+# named "JARVIS Health". Those events are telemetry, never agenda.
+HEALTH_CALENDAR = "jarvis health"
+HEALTH_LOOKBACK_DAYS = 3
+KEY_HEALTH_SEEN = "icloud:health_last_event"
+
+
+def is_health_calendar(name: str) -> bool:
+    return HEALTH_CALENDAR in (name or "").strip().lower()
+
+
+def ingest_health_events(comps: list[dict]) -> int:
+    """Each health event's notes into tools.health, oldest first, each once."""
+    from tools import health
+    import volatile
+    seen = volatile.get(KEY_HEALTH_SEEN)
+    last = float(((seen or {}).get("value") or {}).get("ts") or 0.0)
+    got = []
+    for comp in comps:
+        st = comp.get("DTSTART")
+        if not st:
+            continue
+        when, _ = to_local(st[1], st[0])
+        if when is None:
+            continue
+        ts = when.timestamp()
+        if ts <= last:
+            continue
+        got.append((ts, _text(comp, "DESCRIPTION")))
+    n = 0
+    for ts, notes in sorted(got):
+        res = health.ingest_payload(notes.strip(), when=ts)
+        if res.get("error"):
+            log.warning("icloud: a JARVIS Health event could not be read: %s", res["error"])
+        else:
+            n += int(res.get("stored") or 0)
+        last = max(last, ts)
+    if got:
+        volatile.put(KEY_HEALTH_SEEN, {"ts": last}, source="icloud")
+        log.info("icloud: %d watch readings from %d JARVIS Health events", n, len(got))
+    return n
 
 
 def _window_days() -> int:
@@ -360,6 +407,12 @@ async def sync(client: Client | None = None) -> dict:
         events: list[dict] = []
         todos: list[dict] = []
         for cal in cals:
+            if "VEVENT" in cal["kinds"] and is_health_calendar(cal["name"]):
+                comps = components(await client.events(
+                    cal["url"], start - dt.timedelta(days=HEALTH_LOOKBACK_DAYS), now), "VEVENT")
+                _state["health_events"] = len(comps)
+                ingest_health_events(comps)
+                continue                    # telemetry, never agenda
             if "VEVENT" in cal["kinds"]:
                 for comp in components(await client.events(cal["url"], start, end), "VEVENT"):
                     ev = event_dict(comp, cal["name"])
@@ -387,8 +440,15 @@ async def sync(client: Client | None = None) -> dict:
                  len(uniq), _window_days(), len(todos), len(cals))
         return {"ok": True, "events": len(uniq), "reminders": len(todos), "calendars": len(cals)}
     except PermissionError as e:
+        # QUIET IS NOT SILENT. This branch logged nothing, so from some day in
+        # November every sync was refused and the log never said so: his
+        # calendar and Reminders simply stopped arriving (found 2026-12-03).
+        if time.time() - float(_state.get("refused_logged_at") or 0.0) > 6 * 3600:
+            _state["refused_logged_at"] = time.time()
+            log.warning("icloud: Apple refused the sign-in (401) - the app-specific password needs "
+                        "replacing; his calendar, Reminders and watch readings are not arriving")
         _state.update({"last_error": str(e), "last_error_at": time.time(), "calendars": None})
-        return {"error": str(e), "connected": True}
+        return {"error": str(e), "connected": True, "refused": True}
     except Exception as e:
         _state.update({"last_error": f"{type(e).__name__}: {e}", "last_error_at": time.time(),
                        "calendars": None})
@@ -476,4 +536,5 @@ def refused_text() -> str:
 
 def status() -> dict:
     return {"connected": connected(), "last_ok": _state["last_ok"], "last_error": _state["last_error"],
-            "events": _state["events"], "reminders": _state["reminders"]}
+            "last_error_at": _state["last_error_at"], "events": _state["events"],
+            "reminders": _state["reminders"], "health_events": _state.get("health_events", 0)}

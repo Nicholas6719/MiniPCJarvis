@@ -88,7 +88,50 @@ def _canon(key: str) -> str:
     return _ALIASES.get(k, k)
 
 
-def ingest_payload(raw: str) -> dict:
+import re as _re
+
+# A Shortcut's Text action leaves a variable with no sample that day EMPTY, so
+# '"hrv":,' arrives and json.loads throws the whole morning away. An empty value
+# is a missing reading, not a broken document.
+_EMPTY_VALUE = _re.compile(r'(:\s*)(?=[,}])')
+_LEADING_NUMBER = _re.compile(r"^\s*(-?\d+(?:[.,]\d+)?)")
+
+
+def _loads_lenient(raw: str):
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return json.loads(_EMPTY_VALUE.sub(r"\1null", raw))
+
+
+def _number(value) -> float:
+    """58, "58", "58 count/min", "97%", "7,5": the number a person would read.
+    Raises ValueError/TypeError for anything else (None included)."""
+    if isinstance(value, str):
+        m = _LEADING_NUMBER.match(value)
+        if not m:
+            raise ValueError(value)
+        return float(m.group(1).replace(",", "."))
+    if isinstance(value, bool):
+        raise TypeError(value)
+    return float(value)
+
+
+def _normalise(name: str, num: float) -> float:
+    """What a Shortcut actually hands over, in the units this file stores.
+    Shortcuts gives blood oxygen as a FRACTION (0.97) and durations in seconds
+    unless told otherwise; both would otherwise be thrown away as out of range."""
+    if name == "blood_oxygen" and 0 < num <= 1.0:
+        return num * 100.0
+    if name == "sleep_hours":
+        if 24 < num <= 1440:
+            return num / 60.0           # minutes
+        if 1440 < num <= 86400:
+            return num / 3600.0         # seconds
+    return num
+
+
+def ingest_payload(raw: str, when: float | None = None) -> dict:
     """Store what is recognisable. Never raises — called from the poller.
 
     Returns a report rather than throwing, so the caller can tell him what
@@ -97,7 +140,7 @@ def ingest_payload(raw: str) -> dict:
     try:
         if not isinstance(raw, str) or len(raw) > _max_bytes():
             return {"error": "that payload was too large to read", "stored": 0}
-        obj = json.loads(raw)
+        obj = _loads_lenient(raw)
         if not isinstance(obj, dict):
             return {"error": "that payload was not an object", "stored": 0}
         body = obj.get("metrics") if isinstance(obj.get("metrics"), dict) else obj
@@ -109,7 +152,7 @@ def ingest_payload(raw: str) -> dict:
                 ignored.append(str(key)[:32])
                 continue
             try:
-                num = float(value)
+                num = _number(value)
             except (TypeError, ValueError):
                 ignored.append(str(key)[:32])
                 continue
@@ -117,6 +160,7 @@ def ingest_payload(raw: str) -> dict:
                 ignored.append(str(key)[:32])       # NaN/inf from a bad sensor read
                 continue
             _spoken, unit, lo, hi = spec
+            num = _normalise(name, num)
             if not (lo <= num <= hi):
                 # Out of physiological range is far more likely a unit mix-up or a
                 # glitch than a medical emergency, and storing it would have JARVIS
@@ -127,6 +171,13 @@ def ingest_payload(raw: str) -> dict:
             if volatile.put(KEY_PREFIX + name, {"value": num, "unit": unit},
                             source="telegram"):
                 stored.append(name)
+            # ...and one value per day, for the comparison with his own
+            # normal (body.py, E.V. 2026-12-03)
+            try:
+                import body
+                body.record(name, num, when)
+            except Exception:
+                log.debug("health: could not keep the daily value", exc_info=True)
         return {"stored": len(stored), "metrics": stored, "ignored": ignored}
     except Exception as e:
         log.exception("health payload ingest failed")

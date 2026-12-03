@@ -4433,6 +4433,14 @@ SKILLS: list[Skill] = [
     # reflexes, so "how's my heart rate" is a third of a second and not a
     # trip through the model. The to-do list is worded without "reminders":
     # that word is JARVIS's own reminders, the skill above.
+    # HOW AM I DOING (E.V., 2026-12-03): today's watch readings against his
+    # own 30-day normal; "how did i sleep" stays the plain reading.
+    Skill("how_am_i", "_how_am_i", [
+        "how am i doing physically", "how's my body doing", "check in on my health",
+        "anything off with my body", "am i run down", "how do my readings compare to normal",
+        "compare my health to my normal", "is my body okay", "how's my body compared to usual",
+        "give me a body check"],
+        speak=lambda _s, r: str(r.get("spoken") or r.get("error") or "I couldn't tell, sir.")),
     Skill("health", "get_health", [
         "how's my heart rate", "what's my heart rate", "what's my heart rate right now",
         "how many steps have i taken today", "how many steps today", "what's my step count",

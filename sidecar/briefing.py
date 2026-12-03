@@ -1082,6 +1082,15 @@ class Briefing:
                     out.append(("Yesterday", me))
             except Exception:
                 log.debug("brief: self report failed", exc_info=True)
+            # ...and his body against his own normal, only when something is
+            # off (E.V., 2026-12-03). Nothing at all on a normal day.
+            try:
+                import body
+                mine = body.lines()
+                if mine:
+                    out.append(("Body", mine))
+            except Exception:
+                log.debug("brief: body check-in failed", exc_info=True)
             # ...and what the scanner heard since the last brief, if that desk
             # exists. Optional by construction: it can never break a brief.
             last = float(self._memory().get("last_brief_ts") or 0.0)
