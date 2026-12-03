@@ -99,6 +99,8 @@ async def lifespan(app: FastAPI):
     phone.register_all()          # his calendar and Reminders, the same road (2026-09-15)
     from tools import diagnostics
     diagnostics.register_all()    # "run diagnostics" (E.V., 2026-12-03)
+    from tools import lab
+    lab.register_all()            # "test it" after a render, and the failure log (E.V.)
     from tools import site_tools
     site_tools.register_all()     # "find me X on Amazon" opens it where he can see it (2026-09-22)
     from tools import text_tools
@@ -203,6 +205,10 @@ async def lifespan(app: FastAPI):
     # if it does not answer, transcribed when he is not speaking, and only
     # active danger near him interrupts (scanner_desk.py, 2026-11-07).
     spawn(scanner_desk.desk.run(), name="scanner-desk")
+    # Too hot, or working hard while he is away (the night of the fans,
+    # 2026-11-20) - from MSI Afterburner's shared memory (E.V., 2026-12-03).
+    from tools.thermal_watch import watch as _thermal
+    spawn(_thermal.run(), name="thermal-watch")
     from dictation import dictation as _dict
     _dict.orchestrator = orchestrator     # so it refuses to fight a real turn
     from brain.night_school import night_school

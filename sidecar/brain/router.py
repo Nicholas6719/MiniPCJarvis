@@ -175,7 +175,7 @@ _CANON = [
     # "open APP" and went looking for a program called hologram to run.
     # ...and "open a new project file, index as Mark II" is the workspace
     # (2026-09-06), not a program called "new project file".
-    (r"\b(?:open|launch|start|run|fire up|bring up|put on)\s+(?:up\s+)?(?!(?:the\s+|my\s+|that\s+|this\s+|some\s+|a\s+|an\s+)?(?:new\s+project|projects?|sound|audio|volume|music|tunes|camera|webcam|hologram|holo|pod bay|desktop|documents|docs|downloads|pictures|photos|along|away|off|over|back|ahead|again|yourself|himself|article|articles|story|link|links|source|page|(?:full\s+|quick\s+)?(?:diagnostics?|systems?\s+check|system\s+test|self[\s-]test))\b)(?:the\s+|my\s+)?[a-z0-9 .+#-]{2,40}", "open APP"),
+    (r"\b(?:open|launch|start|run|fire up|bring up|put on)\s+(?:up\s+)?(?!(?:the\s+|my\s+|that\s+|this\s+|some\s+|a\s+|an\s+)?(?:new\s+project|projects?|sound|audio|volume|music|tunes|camera|webcam|hologram|holo|pod bay|desktop|documents|docs|downloads|pictures|photos|along|away|off|over|back|ahead|again|yourself|himself|article|articles|story|link|links|source|page|(?:full\s+|quick\s+)?(?:diagnostics?|systems?\s+check|system\s+test|self[\s-]test)|(?:print\s+)?tests?)\b)(?:the\s+|my\s+)?[a-z0-9 .+#-]{2,40}", "open APP"),
     # ...and "close the project file" is the workspace, not a program: folded
     # onto "close APP" it was byte-identical to "close spotify" (2026-09-06).
     (r"\b(?:close|quit|exit|kill)\s+(?!(?:the\s+|my\s+|this\s+|that\s+)?(?:sound|audio|volume|music|camera|webcam|hologram|holo|speakers|pc|computer|projects?|videos?|movie|film|stream)\b)(?:the\s+|my\s+)?[a-z0-9 .+#-]{2,40}", "close APP"),

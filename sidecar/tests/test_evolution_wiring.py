@@ -65,7 +65,7 @@ EXPECTED = [
 
 def main() -> int:
     from tools import (biometric, browser_tools, builtin, camera_tools, documents,
-                       fabrication, office, image_tools, phone,
+                       fabrication, office, image_tools, phone, diagnostics, lab,
                        file_tools, handoff, health, holo_tools, input_tools, location,
                        market_tools, memory_tools, news_tools, projects, render_tools, model_tools,
                        task_tools, uia, vision_analyze, vision_tools, weather,
@@ -78,7 +78,7 @@ def main() -> int:
             camera_tools, market_tools, news_tools, input_tools, uia,
             projects, location, health, vision_analyze, biometric, fabrication,
             holo_tools, render_tools, model_tools,
-            documents, office, image_tools, phone,
+            documents, office, image_tools, phone, diagnostics, lab,
             workspace_tools, site_tools, text_tools, watch_tools, market_intel, scanner_desk)
     for m in mods:
         m.register_all()

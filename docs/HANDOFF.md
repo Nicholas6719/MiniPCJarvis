@@ -5949,3 +5949,39 @@ saw "processing" a bare name and then standby.
 - Open question to him: is the chime audible while the panel is still dark?
 - Note: running test_wake_display.py from the agent shell without JARVIS_DB set
   reads the mirrored real DB and prints "malformed" - set JARVIS_DB to a temp file.
+
+### 2026-12-03 - E.V. (Spider-Man: Brand New Day), steps 1 and 2
+
+His list, researched and approved ("I like it all, I approve"). Apple Watch daily: yes.
+3D printer: NO (so the lab test stops at printability + estimates). Face recognition:
+him only. Voice stays Pocket George - never clone a real person's voice.
+
+Step 1 (commit c63e1d6): "take five/ten" = standby + one quiet check-in if he is at
+the machine (`_break_check_in`); "turn that off" = `media_stop`, which presses the
+toggle ONLY when something is audibly playing; "run diagnostics" (`tools/diagnostics.py`,
+model/wake/mic/scanner/machine/temperatures, worst first); shots fired leads the
+spoken scanner line. Gate: tests/test_ev_quick.py.
+
+Step 2: "test it" (offered at the end of every finished render) = `tools/lab.py`
+print_test: inspect_part + PrusaSlicer time/filament + "There's no printer here, so
+that's as far as the test goes." Failed renders and failed tests go into the
+`lab_log` table; "what's failed so far" reads it. `tools/thermal_watch.py`: HOT (>=92 C
+for 90 s) -> ALERT once per 2 h naming the busiest process; >50% CPU for 20 min while
+he is away and no render running -> one NOTABLE line for the brief (never a night
+message), once per 6 h. Temperatures come from MSI Afterburner's shared memory
+(`tools/thermals.py`, MAHM layout, value at entry byte 1300). Gate: tests/test_ev_lab.py.
+
+Traps found on the way:
+- The router folds "run X" onto "open APP" and "kill X" onto "close APP": seeds like
+  "run diagnostics" / "run a print test" / "kill the video" silently took over
+  open_app ("open notepad" -> diagnostics at 1.00). Excluded in the canon lookaheads.
+- pycaw `GetAllSessions()` sees ONLY the default output device; on his machine that
+  holds just system sounds. `windows_tools.render_sessions()` walks every active
+  render endpoint. The agent shell sees none of this - probe in the real session.
+- The Apple Watch pipe (tools/health.py via Telegram) can NEVER have worked as
+  designed: a Shortcut calling the Bot API sendMessage is the bot's own message, and
+  getUpdates does not deliver a bot's own messages. Step 3 moves the transport to his
+  iCloud calendar over CalDAV (already synced every 15 min): a daily Shortcut adds an
+  event with the readings in its notes to a "JARVIS Health" calendar - no prompt, no
+  token on the phone.
+- "systems check" moved from stats to diagnostics (seed-clash gate).

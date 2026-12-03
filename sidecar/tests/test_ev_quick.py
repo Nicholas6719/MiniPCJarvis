@@ -157,6 +157,11 @@ def main() -> int:
     check("what he hears", S.say_media_stop({}, {"nothing": True}) == "Nothing's playing, sir."
           and S.say_media_stop({}, {"video": True, "stopped": ["Brave"]}) == "Video's off."
           and S.say_media_stop({}, {"still": True, "what": "Spotify"}).startswith("I pressed stop, but Spotify"))
+    import inspect
+    src = inspect.getsource(W.playing_now) + inspect.getsource(W.render_sessions)
+    check("every output device is listened to, not just the default (it heard nothing on his machine)",
+          "render_sessions()" in inspect.getsource(W.playing_now) and "GetAllSessions()" not in
+          inspect.getsource(W.playing_now) and "EDataFlow.eRender" in src and "DEVICE_STATE.ACTIVE" in src)
     check("JARVIS's own sound is never 'what's playing'",
           all(x in W._OWN_AUDIO for x in ("jarvis", "python", "bc125at")))
 

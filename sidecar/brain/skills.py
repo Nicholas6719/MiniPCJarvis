@@ -3935,6 +3935,22 @@ SKILLS: list[Skill] = [
         "clear the render off the stage",
         "turn the hologram off", "stop projecting that"],
         speak=lambda s, r: "Taking it down, sir."),
+    # THE TEST AFTER THE BUILD (E.V., 2026-12-03). Every finished render ends
+    # with "say test it for a print test"; this is that. No printer here, so it
+    # is the printability check plus the slicer's time and filament, and it
+    # says that is as far as the test goes.
+    Skill("print_test", "_print_test", [
+        "test it", "run a print test", "run the print test", "do a print test",
+        "test the part", "test the model", "put it through a test", "run the test on it",
+        "test that", "test print it", "give it a test", "run a test print"],
+        slots=slots_holo_check, speak=say_holo_check),
+    # The lab notebook: what failed, and why.
+    Skill("lab_log", "_lab_log", [
+        "what's failed so far", "what failed in the lab", "show me the failure log",
+        "read the lab log", "what's in the lab notebook", "what failed recently",
+        "any failed builds", "which renders failed", "read me the failure log",
+        "what didn't work in the lab"],
+        speak=lambda _s, r: str(r.get("spoken") or r.get("error") or "I couldn't read the notebook, sir.")),
     Skill("holo_check", "inspect_part", [
         "will it print", "will that print", "can you print that",
         "is it printable", "check if it will print",
@@ -4176,7 +4192,9 @@ SKILLS: list[Skill] = [
         "how much memory is free", "what's the cpu at", "give me a system report",
         "how much disk space do i have",
         # the film's phrasing, his on 2026-09-04
-        "what are the systems", "systems check", "how are the systems",
+        # ("systems check" moved to diagnostics 2026-12-03: the full E.V. check
+        # includes these readings and the things that have actually failed)
+        "what are the systems", "how are the systems",
         "systems status",
         # a PERIOD: the readings history answers, with a baseline or an honest
         # "nothing earlier to compare against yet"

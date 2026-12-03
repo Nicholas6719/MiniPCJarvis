@@ -319,6 +319,29 @@ def _pretty_app(exe: str) -> str:
             "vlc": "VLC", "firefox": "Firefox"}.get(base, base.capitalize())
 
 
+def render_sessions() -> list:
+    """Audio sessions on EVERY active output device.
+
+    pycaw's GetAllSessions() looks only at the default device. On his machine
+    (2026-12-03) that held nothing but Windows' system sounds, while Brave and
+    JARVIS played on the other endpoints (Realtek, the monitor, Steam's virtual
+    speakers) - so "turn that off" heard nothing playing, ever."""
+    from pycaw.constants import DEVICE_STATE, EDataFlow
+    from pycaw.pycaw import AudioUtilities, IAudioSessionControl2
+    from pycaw.utils import AudioSession
+    out = []
+    for dev in AudioUtilities.GetAllDevices(EDataFlow.eRender.value, DEVICE_STATE.ACTIVE.value):
+        try:
+            en = dev.AudioSessionManager.GetSessionEnumerator()
+            for i in range(en.GetCount()):
+                ctl = en.GetSession(i)
+                if ctl is not None:
+                    out.append(AudioSession(ctl.QueryInterface(IAudioSessionControl2)))
+        except Exception:
+            continue
+    return out
+
+
 def playing_now(samples: int = 4) -> list[str]:
     """Apps (exe names) making sound right now, JARVIS's own excluded."""
     import time as _t
@@ -327,10 +350,10 @@ def playing_now(samples: int = 4) -> list[str]:
         comtypes.CoInitialize()
     except Exception:
         pass
-    from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+    from pycaw.pycaw import IAudioMeterInformation
     loud: set[str] = set()
     for i in range(samples):
-        for s in AudioUtilities.GetAllSessions():
+        for s in render_sessions():
             try:
                 if not s.Process:
                     continue

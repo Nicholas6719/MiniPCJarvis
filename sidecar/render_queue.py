@@ -317,6 +317,10 @@ class RenderQueue:
                 extra = f"Though {r['mesh_warning']}." if r.get("mesh_warning") else ""
             if extra:
                 line += " " + extra
+            # THE TEST, OFFERED (E.V., 2026-12-03): named words, not a yes/no,
+            # because this line may reach his phone where no "yes" is heard.
+            if r.get("stl"):
+                line += " Say test it for a print test."
             # A PICTURE OF WHAT WAS MADE, for the case where he is not here to
             # look at the stage. Drawn only when there is a model to draw.
             shot = ""
@@ -329,6 +333,11 @@ class RenderQueue:
             await self._say(line, key=f"render-done:{job.id}", image=shot)
         elif what == "failed":
             why = (job.result or {}).get("error") or "it didn't come out"
+            try:
+                from tools import lab
+                lab.record("render", job.label, lab.FAIL, str(why))
+            except Exception:
+                log.debug("could not note the failure", exc_info=True)
             await self._say(f"I couldn't make the {job.label}, sir — {why}.",
                             key=f"render-failed:{job.id}")
         # A cancellation is NOT announced: he is the one who cancelled it, and
