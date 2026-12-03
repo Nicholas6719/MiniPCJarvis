@@ -154,6 +154,19 @@ def main() -> int:
     (ok, heard), asked = listen({2.5: "Yeah.", 1.5: RuntimeError("recogniser fell over")})
     check("a closer listen that fails lets him through - never the reason he is not heard", ok is True, ok)
 
+    print("\n-- the screen took five seconds to light and he waited for it (2026-12-03) --")
+    check("a wake that lit a dark screen waits longer for him to start talking",
+          OM.WAKE_GRACE_DARK_S >= 8.0 > OM.WAKE_GRACE_S)
+    loop = orch[orch.index("ok, heard = await self._name_heard(snap, score)"):]
+    check("...the wake says it was dark BEFORE the capture is let go",
+          loop.index("self._dark_wake = dark") < loop.index("self._listen_flag.set()"))
+    capsrc = orch[orch.index("async def _capture_utterance_inner"):orch.index("# ---------- one conversational turn")]
+    check("...the capture takes it, once, and uses it for the bare-name grace only",
+          "grace = WAKE_GRACE_DARK_S if getattr(self, \"_dark_wake\", False) else WAKE_GRACE_S" in capsrc
+          and "self._dark_wake = False" in capsrc
+          and "end_silence = (grace if (woke_by_name and new_speech_frames < MIN_SPEECH_FRAMES)" in capsrc)
+    check("a bare name answered leaves a line in the log", "only the name was said - answering %r" in orch)
+
     print("\n-- the real recogniser, on real audio --")
     voices = Path(os.path.expandvars(r"%APPDATA%\JARVIS\voices\kokoro"))
     if not (voices / "kokoro-v1.0.onnx").exists():

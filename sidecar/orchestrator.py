@@ -256,6 +256,14 @@ _HAS_MONEY = re.compile(r"[$£€]\s?\d|\b\d[\d,]*\s?(?:dollars|usd|gbp|eur|poun
 MAX_UTTERANCE_S = 30
 SILENCE_END_S = 0.9          # end of speech after this much silence
 WAKE_GRACE_S = 3.5           # after a bare 'Jarvis', wait this long for the request to start
+# ...and this long when the name woke a DARK screen. 2026-12-03 15:34: he said
+# the name to a dark monitor, it took about five seconds to light, and he waited
+# to see JARVIS listening before he spoke - but the 3.5 s had run out at 15:34:15,
+# before the panel was even on. What lit up was "processing" a bare name, then
+# standby. Eight seconds covers the panel and leaves him three to start talking;
+# it costs nothing when he speaks at once, because the grace ends with his first
+# word.
+WAKE_GRACE_DARK_S = 8.0
 MIN_SPEECH_FRAMES = 3        # ~100ms of speech to count as real
 
 
@@ -1601,6 +1609,7 @@ class Orchestrator:
                                        score=round(score, 2), heard=heard[:60])
                         continue
                     self._preroll = snap
+                    self._dark_wake = dark          # read by the capture, before the flag
                     self._listen_flag.set()
                     chimed = False
                     if self.sm.state == State.SLEEPING:
@@ -1780,6 +1789,9 @@ class Orchestrator:
         self.vad.reset()
         lead_in = self._preroll
         self._preroll = None
+        # a wake that had to light the screen first gets longer to start talking
+        grace = WAKE_GRACE_DARK_S if getattr(self, "_dark_wake", False) else WAKE_GRACE_S
+        self._dark_wake = False
         woke_by_name = False
         new_speech_frames = 0
         endpoint_task: asyncio.Task | None = None
@@ -1850,7 +1862,7 @@ class Orchestrator:
             # After a bare "Jarvis" people often pause before the request.
             # Until new speech actually starts, allow a longer grace period
             # instead of the normal end-of-speech silence.
-            end_silence = (WAKE_GRACE_S if (woke_by_name and new_speech_frames < MIN_SPEECH_FRAMES)
+            end_silence = (grace if (woke_by_name and new_speech_frames < MIN_SPEECH_FRAMES)
                            else semantic_budget or SILENCE_END_S)
             quiet_for = (time.time() - last_speech_t) if last_speech_t else 0.0
             # Once the pause looks real, ask whether the SENTENCE is finished
@@ -2128,6 +2140,9 @@ class Orchestrator:
             # "Yes?": the films' JARVIS varies it, and greets him by the time
             # of day when he has been away (brain/persona.py).
             ack = self._wake_ack_line()
+            # said in the log: on 12-03 this path left no line at all, and the
+            # log could not say whether he had been answered
+            log.info("only the name was said - answering %r and opening the window", ack)
             await self.sm.to(State.SPEAKING, force=True)
             await bus.emit("speaking", text=ack)
             cancel = asyncio.Event()

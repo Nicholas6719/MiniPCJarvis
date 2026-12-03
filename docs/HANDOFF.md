@@ -5932,3 +5932,20 @@ None of the four television clips gains his name at any trim.
 - Checked with the real recogniser on his two real clips: accepted 3 of 3; the
   television clips still rejected. NOT yet confirmed by him speaking to it.
 - `.agent/scripts/grab_wakes.cmd` copies the kept clips out for listening.
+
+### 2026-12-03 - the screen took five seconds to light; the wake had already given up
+
+He said the name to a dark screen. The name check passed (11-26 fix held), the chime
+went out at +0.7 s, and the 3.5 s bare-name grace expired at +3.9 s - before the
+monitor (DisplayPort) had lit at about +5 s. He waited to SEE it listening, so he
+saw "processing" a bare name and then standby.
+
+- `WAKE_GRACE_DARK_S = 8.0`: a wake that had to light the screen (`self._dark_wake`,
+  set before the listen flag) waits 8 s for the request to start. Ends at his first
+  word, so it costs nothing when he speaks at once.
+- The bare-name answer path now logs "only the name was said - answering ...":
+  on 12-03 it left no line, so the log could not say whether he was answered.
+- Gate: tests/test_wake_verify.py "the screen took five seconds to light".
+- Open question to him: is the chime audible while the panel is still dark?
+- Note: running test_wake_display.py from the agent shell without JARVIS_DB set
+  reads the mirrored real DB and prints "malformed" - set JARVIS_DB to a temp file.
