@@ -2487,6 +2487,11 @@ class ScannerDesk:
         lead = "Scanner, sir: " if tier == URGENT else \
             ("From the scanner, a paged dispatch: " if unconfirmed and inc.get("paged") else
              "From the scanner, unconfirmed: " if unconfirmed else "From the scanner: ")
+        # SHOTS FIRED LEADS (E.V., 2026-12-03): the first two words he hears
+        # are the danger, not "From the scanner". Only the spoken lead
+        # changes; the gate that decides whether it is sent is untouched.
+        if "shots_fired" in (inc.get("types") or []):
+            lead = "Possible shots fired, unconfirmed. " if unconfirmed else "Shots fired, sir. "
         town = inc.get("town") or ""
         unnamed = (inc.get("types") or []) == [rules.PAGED]
         if inc.get("burst") and not inc.get("types"):

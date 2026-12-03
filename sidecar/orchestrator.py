@@ -492,6 +492,8 @@ class Orchestrator:
         self._preroll: np.ndarray | None = None     # audio from before the wake word fired
         self._heard_text: str | None = None         # transcript the endpoint check already produced
         self.wakes_rejected = 0                     # fired on the room, not on his name (/health)
+        self.wakes_accepted = 0                     # ...and the ones that were him (diagnostics)
+        self.wakes_closer = 0                       # ...of those, let in on the closer listen
         self._barge_capture = False                 # this capture follows a barge-in
         self._last_active: float = time.time()      # when he was last needed, for auto-sleep
         self._clarify: clarify.Pending | None = None  # a question asked, answers already fetching
@@ -1608,6 +1610,7 @@ class Orchestrator:
                         await bus.emit("wake_suppressed", reason="no name",
                                        score=round(score, 2), heard=heard[:60])
                         continue
+                    self.wakes_accepted = getattr(self, "wakes_accepted", 0) + 1
                     self._preroll = snap
                     self._dark_wake = dark          # read by the capture, before the flag
                     self._listen_flag.set()
@@ -2688,6 +2691,8 @@ class Orchestrator:
             return
         self._last_llm_restart = time.time()
         self._uncured_restarts += 1
+        self._restart_times = [t for t in getattr(self, "_restart_times", []) if time.time() - t < 86400]
+        self._restart_times.append(time.time())
         log.error("restarting llama-server: %s", why)
         await bus.emit("error", summary="language model went off the rails - restarting it")
         try:
@@ -2990,10 +2995,61 @@ class Orchestrator:
                 self._drop_clarification("he went to sleep")
                 await self.sm.to(State.SLEEPING, force=True)
                 await bus.emit("conversation", armed=False)
+                # "take five": standby with a clock on it (E.V., 2026-12-03)
+                from brain.skills import break_minutes
+                self._break_token = getattr(self, "_break_token", 0) + 1
+                mins = break_minutes(text)
+                if mins:
+                    spawn(self._break_check_in(mins, self._break_token), name="break-check-in")
             elif self._turn_is_current():
                 await self.sm.to(State.IDLE, force=True)
         if reply and label not in ("sleep", "correction", "teach"):
             self._schedule_history_rewarm()
+
+    BREAK_WAIT_S = 30 * 60      # after the break, wait this long for him to come back
+
+    async def _break_check_in(self, minutes: int, token: int) -> None:
+        """'Take five' is over: check in once, quietly - if he is there to hear it.
+
+        Not over a conversation he started himself in the meantime, not over a
+        newer standby, never in quiet hours or a silent test. He is THERE when
+        he has touched the machine in the last two minutes; if he has stepped
+        away, the check-in waits for him (up to half an hour) and then becomes
+        a welcome back instead.
+        """
+        started = time.time()
+        try:
+            await asyncio.sleep(minutes * 60)
+            from proactive import proactive, user_idle_seconds
+            late = False
+            while True:
+                if token != getattr(self, "_break_token", 0) or self.sm.state is not State.SLEEPING:
+                    return                     # he came back himself, or a newer standby replaced it
+                if getattr(self, "_last_turn_at", 0.0) > started:
+                    return
+                if user_idle_seconds() < 120:
+                    break
+                if time.time() - started > minutes * 60 + self.BREAK_WAIT_S:
+                    log.info("break over; he never came back to the machine - no check-in")
+                    return
+                late = True
+                await asyncio.sleep(20)
+            if proactive.in_quiet_hours() or speaker.silent_until > time.time():
+                log.info("break over, but it is quiet hours or a silent test - no check-in")
+                return
+            word = {1: "one", 2: "two", 3: "three", 5: "five", 10: "ten", 15: "fifteen",
+                    20: "twenty"}.get(minutes, str(minutes))
+            line = ("Welcome back, sir. I'm here when you need me." if late else
+                    f"That's {word} minutes, sir. I'm here when you need me.")
+            log.info("break of %d min over - checking in: %r", minutes, line)
+            await self.wake_if_sleeping(surface=False)
+            await self.speak_line(line)
+            if self.sm.state is State.IDLE:
+                self._arm_conversation()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("break check-in failed")
 
     async def ask_confirmation(self, tool: str, args: dict) -> None:
         """A risk-gated tool is waiting on the user: ask out loud AND listen for a spoken
@@ -3775,6 +3831,7 @@ class Orchestrator:
                             score, exc_info=True)
                 return True, heard
             if name_in(near):
+                self.wakes_closer = getattr(self, "wakes_closer", 0) + 1
                 log.info("wake (%.2f) stands on a closer listen: %r in the last %.1f s (the whole "
                          "window read %r)", score, near[:60], tail, heard[:60])
                 return True, near

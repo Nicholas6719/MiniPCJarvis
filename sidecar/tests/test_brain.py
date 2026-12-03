@@ -137,7 +137,7 @@ CASES = [
     ("center it", "holo_move"), ("stop spinning", "holo_move"),
     ("stop it from spinning", "holo_move"),
     ("turn on hand view", "hands_on"),
-    ("what are the systems", "stats"), ("systems check", "stats"),
+    ("what are the systems", "stats"), ("systems check", "diagnostics"),
     ("set my volume to fifty percent", "volume_set"),
     ("what's ten plus ten", "math"), ("what is five times six", "math"),
     # from the variety pass of 2026-09-06

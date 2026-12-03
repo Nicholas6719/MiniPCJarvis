@@ -303,6 +303,73 @@ def media_control(action: str) -> dict:
     return {"sent": action}
 
 
+# ---------- turn that off ----------
+
+# JARVIS's own sound (the voice, the chime, the scanner console, the HUD) is
+# never "what's playing".
+_OWN_AUDIO = ("jarvis", "python", "pythonw", "bc125at", "audiodg", "msedgewebview2")
+_VIDEO_APPS = ("brave", "chrome", "msedge", "firefox", "opera", "vlc", "mpc-hc", "mpc-be", "potplayer",
+               "wmplayer", "video.ui", "netflix", "disney", "plex", "kodi")
+PLAYING_PEAK = 0.002
+
+
+def _pretty_app(exe: str) -> str:
+    base = exe.lower().removesuffix(".exe")
+    return {"msedge": "Edge", "brave": "Brave", "chrome": "Chrome", "spotify": "Spotify",
+            "vlc": "VLC", "firefox": "Firefox"}.get(base, base.capitalize())
+
+
+def playing_now(samples: int = 4) -> list[str]:
+    """Apps (exe names) making sound right now, JARVIS's own excluded."""
+    import time as _t
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+    except Exception:
+        pass
+    from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+    loud: set[str] = set()
+    for i in range(samples):
+        for s in AudioUtilities.GetAllSessions():
+            try:
+                if not s.Process:
+                    continue
+                name = s.Process.name().lower()
+                if name.startswith(_OWN_AUDIO):
+                    continue
+                if s._ctl.QueryInterface(IAudioMeterInformation).GetPeakValue() > PLAYING_PEAK:
+                    loud.add(name)
+            except Exception:
+                continue
+        if i < samples - 1:
+            _t.sleep(0.08)
+    return sorted(loud)
+
+
+def media_stop() -> dict:
+    """Stop what is playing - and ONLY if something is. The play/pause key is a
+    toggle: pressed at a paused video it starts it, which is the opposite of
+    "turn that off"."""
+    import time as _t
+    try:
+        before = playing_now()
+    except Exception as e:
+        log.debug("could not read what is playing: %s", e)
+        return {"error": "I can't tell what's playing, sir."}
+    if not before:
+        return {"nothing": True}
+    media_control("play_pause")
+    _t.sleep(0.7)
+    try:
+        still = [a for a in playing_now() if a in before]
+    except Exception:
+        still = []
+    video = any(a.removesuffix(".exe").startswith(_VIDEO_APPS) for a in before)
+    if still:
+        return {"still": True, "what": _pretty_app(still[0]), "video": video}
+    return {"stopped": [_pretty_app(a) for a in before], "video": video}
+
+
 # ---------- clipboard ----------
 
 CLIPBOARD_CAP = 4000
@@ -738,8 +805,11 @@ def _focus_newest_browser_window() -> bool:
     return False
 
 
-def enter_sleep_mode() -> dict:
+def enter_sleep_mode(minutes: int = 0) -> dict:
     """Put JARVIS himself out of the way: minimise his own window(s).
+
+    `minutes` is a break ("take five"): the check-in afterwards belongs to the
+    orchestrator; here it is only reported back.
 
     Not the same thing as power_action("sleep"), which suspends the PC. The ears stay
     open the whole time — the mic loop lives in this process, not in the window — so the
@@ -769,7 +839,10 @@ def enter_sleep_mode() -> dict:
             released = True
     except Exception:
         log.debug("could not release the camera for sleep", exc_info=True)
-    return {"sleeping": True, "minimized": n, "camera_released": released}
+    out = {"sleeping": True, "minimized": n, "camera_released": released}
+    if minutes:
+        out["break_minutes"] = int(minutes)
+    return out
 
 
 def monitor_blank_after() -> int | None:
@@ -1095,6 +1168,12 @@ def register_all() -> None:
             "required": ["action"]},
         risk=Risk.LOW, handler=media_control))
     registry.register(T(
+        name="media_stop",
+        description="Turn off the video or music that is playing - only if something is actually "
+                    "playing (it never starts a paused one).",
+        parameters={"type": "object", "properties": {}, "required": []},
+        risk=Risk.LOW, handler=media_stop))
+    registry.register(T(
         name="get_clipboard",
         description="Read the current clipboard text.",
         parameters={"type": "object", "properties": {}, "required": []},
@@ -1180,7 +1259,10 @@ def register_all() -> None:
                     "merely because sleep was mentioned: a question ABOUT sleep, bedtime or "
                     "insomnia is a question to answer, not an instruction to go away. NOT for "
                     "suspending the PC - that is power_action('sleep').",
-        parameters={"type": "object", "properties": {}, "required": []},
+        parameters={"type": "object", "properties": {
+            "minutes": {"type": "integer", "description": "a short break ('take five'): check in after this "
+                                                          "many minutes. Omit for an ordinary standby."}},
+            "required": []},
         # LOW, not SAFE. The tier describes what the handler DOES: this one
         # stops the camera, disarms hand tracking and minimises the window.
         # SAFE is defined as "no side effects", and a tier that misdescribes

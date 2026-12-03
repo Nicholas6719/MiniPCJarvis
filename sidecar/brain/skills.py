@@ -206,6 +206,10 @@ def slots_app(t: str) -> dict | None:
     # "put on some music" is a media request, not an app called "some music"
     if re.fullmatch(r"(?:some\s+|the\s+)?(?:music|tunes|songs?|a\s+song)", name):
         return None
+    # "kill the video" / "close that video" is TURN THAT OFF, not an app
+    # called "video" (2026-12-03: it routed to close_app)
+    if re.fullmatch(r"(?:that\s+|this\s+)?(?:videos?|movie|film|show|stream|audio|sound|that|this|it)", name):
+        return None
     # a bare generic word or a phrase that reads like a sentence, not an app name
     if name.startswith(("down ", "off ", "the ", "all ")) or len(name.split()) > 3:
         return None
@@ -1089,6 +1093,25 @@ _SLEEP_QUESTION = re.compile(
     r"^\s*(?:what|when|how|why|where|which|should|do|does|did|can|could|is|are|tell me|give me)\b", re.I)
 
 
+_BREAK_WORDS = {"one": 1, "two": 2, "three": 3, "five": 5, "ten": 10, "fifteen": 15, "twenty": 20}
+_BREAK = re.compile(
+    r"\b(?:take|give me|i need|grab|have)\s+(?:a\s+)?(one|two|three|five|ten|fifteen|twenty|\d{1,2})"
+    r"(?:\s*-?\s*min(?:ute)?s?)?(?:\s+(?:minute\s+)?break)?\b", re.I)
+
+
+def break_minutes(t: str) -> int:
+    """'take five' -> 5, 'give me ten minutes' -> 10, 'take a break' -> 0.
+
+    E.V.'s "take five" (Spider-Man: Brand New Day, 2026-12-03): standby with
+    a clock on it, then a quiet check-in. 0 means an ordinary standby."""
+    m = _BREAK.search(t or "")
+    if not m:
+        return 0
+    w = m.group(1).lower()
+    n = int(w) if w.isdigit() else _BREAK_WORDS.get(w, 0)
+    return n if 1 <= n <= 60 else 0
+
+
 def slots_sleep(t: str) -> dict | None:
     """'go to sleep' is him; 'put the COMPUTER to sleep' is the machine (power_action),
     and 'how many hours should I sleep' is a question about sleep, not a dismissal.
@@ -1106,11 +1129,20 @@ def slots_sleep(t: str) -> dict | None:
         return None
     if re.search(r"\bin\s+(?:a|an|one|\d+)\s*(?:hours?|minutes?|min)\b", t):
         return None
-    return {}
+    mins = break_minutes(t)
+    return {"minutes": mins} if mins else {}
 
 
 def say_sleep(slots: dict, res: dict) -> str:
-    return "Standing by." if "error" not in res else "I couldn't step aside."
+    if "error" in res:
+        return "I couldn't step aside."
+    mins = int((slots or {}).get("minutes") or 0)
+    if mins:
+        import datetime as _dt
+        back = (_dt.datetime.now() + _dt.timedelta(minutes=mins)).strftime("%I:%M").lstrip("0")
+        word = {1: "one", 2: "two", 3: "three", 5: "five", 10: "ten", 15: "fifteen", 20: "twenty"}.get(mins, str(mins))
+        return f"Taking {word}, sir. I'll check in at {back}."
+    return "Standing by."
 
 
 def say_lock(_: dict, res: dict) -> str:
@@ -1120,6 +1152,25 @@ def say_lock(_: dict, res: dict) -> str:
 def say_media(slots: dict, res: dict) -> str:
     return {"play_pause": "Done.", "next": "Skipping.", "previous": "Going back.",
             "stop": "Stopped."}.get(slots.get("action", ""), "Done.") if "error" not in res else "I couldn't control playback."
+
+
+def slots_media_stop(t: str) -> dict | None:
+    """'turn that off' is the playing video or music - never the PC, the
+    camera, the microphone, a light or the scanner, which have their own words."""
+    if re.search(r"\b(?:computer|pc|screen|monitor|camera|webcam|mic|microphone|lights?|scanner|alarm|"
+                 r"reminder|notifications?|wifi|bluetooth)\b", t or "", re.I):
+        return None
+    return {}
+
+
+def say_media_stop(_: dict, res: dict) -> str:
+    if "error" in res:
+        return str(res["error"])
+    if res.get("nothing"):
+        return "Nothing's playing, sir."
+    if res.get("still"):
+        return f"I pressed stop, but {res.get('what') or 'it'} is still playing, sir."
+    return "Video's off." if res.get("video") else "Turned off."
 
 
 def say_clipboard(_: dict, res: dict) -> str:
@@ -1681,6 +1732,12 @@ def slots_private_stock(t: str) -> dict | None:
 def say_private_stock(slots: dict, _res: dict) -> str:
     from tools.market_tools import not_listed_line
     return not_listed_line(slots.get("name", "That company"))
+
+
+def say_diagnostics(_slots: dict, res: dict) -> str:
+    if res.get("error"):
+        return str(res["error"])
+    return str(res.get("said") or "I couldn't run the checks, sir.")
 
 
 def say_self_assess(_slots: dict, _res: dict) -> str:
@@ -3419,6 +3476,16 @@ SKILLS: list[Skill] = [
     # "HOW CAN YOU IMPROVE?" IS A QUESTION ABOUT HIM, answered from his own
     # numbers and the known gaps - not "add adaptive learning" from the model
     # (2026-10-26).
+    # RUN DIAGNOSTICS (E.V. checks his calibration, 2026-12-03). Every check
+    # here is something that has really failed: the wake word turned away for
+    # six days, the model on the wrong driver all night, the scanner deaf for
+    # 21 hours. One spoken report, worst first.
+    Skill("diagnostics", "_diagnostics", [
+        "run diagnostics", "run a diagnostic", "run a full diagnostic", "run a systems check",
+        "systems check", "do a systems check", "diagnose yourself", "check all systems",
+        "are all your systems working", "full system check", "run a self test", "status of all systems",
+        "check your calibration", "are you calibrated"],
+        speak=say_diagnostics),
     Skill("self_assess", None, [
         "how can you improve", "how can i improve you", "what could you do better",
         "what are your weaknesses", "how are you doing lately", "what's not working for you",
@@ -4145,8 +4212,18 @@ SKILLS: list[Skill] = [
         # threshold, so it fell to the model and cost a round trip for a button
         # press. Seeded here it is also the guard that stops the video-search
         # skill taking it: slots_video refuses a bare noun, this owns it outright.
-        "play the video", "pause the video", "stop the video"],
+        "play the video", "pause the video"],
         fixed_args={"action": "play_pause"}, speak=say_media),
+    # TURN THAT OFF (E.V., 2026-12-03). The play/pause key is a TOGGLE: said
+    # to a video he had already paused, "stop the video" started it again.
+    # This one listens first and only presses the key when something is
+    # actually making sound.
+    Skill("media_stop", "media_stop", [
+        "turn that off", "turn off the video", "turn the video off", "stop the video",
+        "shut that video off", "kill the video", "turn that video off", "stop that video",
+        "switch off the video", "turn off whatever's playing", "stop whatever's playing",
+        "shut that off"],
+        slots=slots_media_stop, speak=say_media_stop),
     Skill("media_next", "media_control", [
         "next song", "skip this song", "next track", "skip", "play the next one", "skip this track"],
         fixed_args={"action": "next"}, speak=say_media),
