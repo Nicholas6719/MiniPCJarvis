@@ -139,6 +139,15 @@ class Microphone:
         # watch retries on this, not on "no stream open": a stream is also
         # closed, deliberately and briefly, while a debug utterance is fed.
         self.failed: bool = False
+        # HOW LOUD THE ROOM IS, a minute at a time (E.V., 2026-12-07): the mean
+        # power of every block that was not JARVIS talking, as dBFS, for the
+        # last 24 hours. tools/wellbeing.py compares the last half hour with
+        # his own quiet. Numbers only - no audio is kept.
+        import collections as _c
+        self.minute_levels: _c.deque = _c.deque(maxlen=1440)   # (minute_start_ts, dbfs)
+        self._lvl_minute = 0
+        self._lvl_energy = 0.0
+        self._lvl_count = 0
         # legacy single-consumer queue, kept for existing call sites
         self.queue: asyncio.Queue[np.ndarray] = self.subscribe()
 
@@ -213,6 +222,10 @@ class Microphone:
         # cheapest honest answer to "is anything actually coming in".
         if block.size and float(abs(block).max()) > DIGITAL_SILENCE:
             self.last_sound_at = self.last_frame_at
+        try:
+            self._level(block, self.last_frame_at)
+        except Exception:
+            pass                    # a level reading must never cost a frame
         for q in list(self._subs):
             try:
                 q.put_nowait(block)
@@ -222,6 +235,28 @@ class Microphone:
                     q.put_nowait(block)
                 except asyncio.QueueEmpty:
                     pass
+
+    def _level(self, block: np.ndarray, now: float) -> None:
+        """Fold one block into this minute's room level. Blocks while JARVIS is
+        speaking (or just finished) are left out: his own voice is not the room."""
+        minute = int(now // 60)
+        if minute != self._lvl_minute:
+            if self._lvl_count:
+                mean = self._lvl_energy / self._lvl_count
+                db = 10.0 * float(np.log10(mean + 1e-12))
+                self.minute_levels.append((self._lvl_minute * 60.0, db))
+            self._lvl_minute = minute
+            self._lvl_energy = 0.0
+            self._lvl_count = 0
+        if not block.size or now < self.injected_until:
+            return
+        try:
+            if now - speaker.last_write_at < 2.0:
+                return
+        except Exception:
+            pass
+        self._lvl_energy += float(np.square(block, dtype=np.float64).sum())
+        self._lvl_count += int(block.size)
 
     @staticmethod
     def drain_queue(q: asyncio.Queue) -> None:

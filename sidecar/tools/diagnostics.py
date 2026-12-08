@@ -20,6 +20,7 @@ crashes is the one report he cannot get.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Awaitable, Callable
@@ -155,8 +156,16 @@ def check_temperatures() -> tuple[str, str, str]:
     return thermals.diagnostic()
 
 
+async def check_conflicts() -> tuple[str, str, str]:
+    """Another program holding the machine (E.V. step 4, 2026-12-07)."""
+    import asyncio
+    import conflicts
+    return await asyncio.to_thread(conflicts.diagnostic)
+
+
 CHECKS: list[Callable[[], tuple[str, str, str] | Awaitable[tuple[str, str, str]]]] = [
-    check_model, check_wake, check_microphone, check_scanner, check_icloud, check_machine, check_temperatures]
+    check_model, check_wake, check_microphone, check_scanner, check_icloud, check_machine, check_temperatures,
+    check_conflicts]
 
 
 async def run() -> dict:
@@ -164,9 +173,14 @@ async def run() -> dict:
     for fn in CHECKS:
         name = fn.__name__.replace("check_", "")
         try:
-            r = fn()
-            if hasattr(r, "__await__"):
-                r = await r
+            # Sync checks read SQLite and psutil: in a thread, so a slow disk
+            # never stalls the loop that answers him (liveness is answering).
+            if asyncio.iscoroutinefunction(fn):
+                r = await fn()
+            else:
+                r = await asyncio.to_thread(fn)
+                if hasattr(r, "__await__"):
+                    r = await r
             results.append(r)
         except Exception:
             log.warning("diagnostic %s could not run", name, exc_info=True)

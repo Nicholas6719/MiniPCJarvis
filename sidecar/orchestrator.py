@@ -2187,6 +2187,15 @@ class Orchestrator:
             return
         memory.log_turn("user", text)
         facts.reset_evidence()
+        # A CRISIS IS NEVER AN ANSWER to an open question, a correction or a
+        # clarification (E.V., 2026-12-07): it goes straight to a careful reply.
+        try:
+            import company as _company
+            if _company.crisis(text):
+                self._unsure = None
+                self._clarify = None
+        except Exception:
+            log.debug("crisis check failed", exc_info=True)
         # ---- "did you mean X?" is still open: this may be the answer -------
         if self._unsure is not None:
             pend, self._unsure = self._unsure, None
@@ -2216,7 +2225,11 @@ class Orchestrator:
             if await self._answer_clarification(text, t_start):
                 return
         # ---- or the request splits, and one short question settles it --------
-        amb = clarify.detect(text)
+        try:
+            import company as _company
+            amb = None if _company.crisis(text) else clarify.detect(text)
+        except Exception:
+            amb = clarify.detect(text)
         if amb is not None and await self._ask_clarification(amb, t_start):
             return
         # ---- reflex: JARVIS's own brain handles known requests without the LLM ----
@@ -2242,7 +2255,14 @@ class Orchestrator:
                 await self._say_and_finish(prev, text, t_start, "repeat")
                 return
         reflex = None
-        if config.get("brain", "enabled", default=True):
+        try:
+            import company as _company
+            _crisis = _company.crisis(text)
+        except Exception:
+            _crisis = False
+        if _crisis:
+            log.warning("a turn that may be about self-harm: no reflexes, straight to a careful answer")
+        if config.get("brain", "enabled", default=True) and not _crisis:
             try:
                 steps = await brain.match_command(text)
                 if steps:
@@ -2353,6 +2373,21 @@ class Orchestrator:
                 await bus.emit("reflex", skill="general", tool=None, args={},
                                confidence=brain._last[1],
                                mode="answer_directly" if level == "sure" else "answer_hint")
+        # E.V. (2026-12-07): physics shows its working (and gets the calculate
+        # tool even when the brain called it general knowledge), company mode
+        # is warmer, and a crisis gets the 988 note whatever else is going on.
+        try:
+            import company as _company
+            _extra, _calc = _company.turn_hint(text, bool(reflex))
+        except Exception:
+            _extra, _calc = "", False
+        if _calc or _extra.startswith("[Note: what he just said may mean"):
+            general_hint = re.sub(r"\[Note: this is a general knowledge or creative question[^\]]*\]\s*",
+                                  "", general_hint).strip()
+        if _calc:
+            self._no_tools_first = False
+        if _extra:
+            general_hint = ((general_hint + " ") if general_hint else "") + _extra
         # speaker + speak-before-thinking start now, before memory search and any tool
         # pre-run, so the filler lands ~0.7 s after the user stops talking
         await self.sm.to(State.THINKING)

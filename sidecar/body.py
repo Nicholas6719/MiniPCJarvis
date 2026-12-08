@@ -200,7 +200,13 @@ def lines() -> list[tuple[str, str]]:
 
 async def _how_am_i(_: str = "") -> dict:
     """'How am I doing' on demand: the same comparison, plus an honest 'nothing
-    from your watch' when there is nothing to compare."""
+    from your watch' when there is nothing to compare. A dozen small SQLite
+    reads, so it runs off the event loop."""
+    import asyncio
+    return await asyncio.to_thread(_how_am_i_sync)
+
+
+def _how_am_i_sync() -> dict:
     try:
         said = check_in()
         if said:

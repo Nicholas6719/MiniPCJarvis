@@ -27,7 +27,7 @@ import time
 log = logging.getLogger("jarvis.thermal_watch")
 
 SAMPLE_S = 30
-HOT_SAMPLES = 3                 # 90 s straight
+HOT_SAMPLES = 3                 # three hot samples 30 s apart: a minute of heat, first to third
 HOT_EVERY_S = 2 * 3600
 IDLE_AWAY_S = 10 * 60           # he has been away this long
 IDLE_LOAD_PCT = 50.0
@@ -106,7 +106,7 @@ class ThermalWatch:
     def _rendering(self) -> bool:
         try:
             from render_queue import queue
-            return bool(queue.busy())
+            return bool(queue.busy)
         except Exception:
             return False
 
@@ -137,9 +137,9 @@ class ThermalWatch:
             which = "processor" if (r.get("cpu_c") or 0) >= (r.get("gpu_c") or 0) else "graphics chip"
             top = ""
             try:
-                a = cpu_snapshot()
+                a = await asyncio.to_thread(cpu_snapshot)     # every process: off the loop
                 await asyncio.sleep(1.0)
-                name, _ = busiest(a, cpu_snapshot())
+                name, _ = busiest(a, await asyncio.to_thread(cpu_snapshot))
                 top = f" The busiest thing running is {friendly(name)}." if name else ""
             except Exception:
                 pass
@@ -158,7 +158,7 @@ class ThermalWatch:
             if not self.load_since:
                 self.load_since = now
                 try:
-                    self.load_snap = cpu_snapshot()
+                    self.load_snap = await asyncio.to_thread(cpu_snapshot)
                 except Exception:
                     self.load_snap = {}
             elif now - self.load_since >= IDLE_LOAD_S and now - self.last_idle_at > IDLE_EVERY_S:
@@ -166,7 +166,7 @@ class ThermalWatch:
                 mins = int((now - self.load_since) // 60)
                 name = ""
                 try:
-                    name, _ = busiest(self.load_snap, cpu_snapshot())
+                    name, _ = busiest(self.load_snap, await asyncio.to_thread(cpu_snapshot))
                 except Exception:
                     pass
                 who = f": {friendly(name)} was using most of it" if name else ""

@@ -103,6 +103,20 @@ async def lifespan(app: FastAPI):
     lab.register_all()            # "test it" after a render, and the failure log (E.V.)
     import body
     body.register_all()           # "how am I doing" against his own normal (E.V.)
+    import focus
+    focus.register_all()          # focus mode: hold the rest, then one summary (E.V., 2026-12-07)
+    from tools import wellbeing
+    wellbeing.register_all()      # screen time and a loud room, with the reason why (E.V.)
+    from tools import compare
+    compare.register_all()        # "compare these two" (E.V.)
+    from tools import workstation
+    workstation.register_all()    # every system on one HUD panel (E.V.)
+    from tools import calculate
+    calculate.register_all()      # exact arithmetic for physics with the working shown (E.V.)
+    import company
+    company.register_all()        # company mode and "do you recognise me" (E.V.)
+    from tools import pulse
+    pulse.register_all()          # a webcam heart-rate ESTIMATE (E.V. step 6)
     from tools import site_tools
     site_tools.register_all()     # "find me X on Amazon" opens it where he can see it (2026-09-22)
     from tools import text_tools
@@ -211,6 +225,9 @@ async def lifespan(app: FastAPI):
     # 2026-11-20) - from MSI Afterburner's shared memory (E.V., 2026-12-03).
     from tools.thermal_watch import watch as _thermal
     spawn(_thermal.run(), name="thermal-watch")
+    # Two hours at the screen, a loud room, or both (E.V., 2026-12-07).
+    from tools.wellbeing import wellbeing as _wellbeing
+    spawn(_wellbeing.run(), name="wellbeing-watch")
     from dictation import dictation as _dict
     _dict.orchestrator = orchestrator     # so it refuses to fight a real turn
     from brain.night_school import night_school

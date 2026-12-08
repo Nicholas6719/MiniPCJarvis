@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 
 import volatile
 from config import config
@@ -168,8 +169,13 @@ def ingest_payload(raw: str, when: float | None = None) -> dict:
                 log.warning("health: %s=%s outside %s-%s, ignored", name, num, lo, hi)
                 ignored.append(str(key)[:32])
                 continue
-            if volatile.put(KEY_PREFIX + name, {"value": num, "unit": unit},
-                            source="telegram"):
+            # An event from the calendar's three-day lookback is history, not
+            # "what my watch says now": it goes to the daily record only.
+            fresh = when is None or time.time() - float(when) <= 6 * 3600
+            if fresh and volatile.put(KEY_PREFIX + name, {"value": num, "unit": unit},
+                                      source="telegram"):
+                stored.append(name)
+            elif not fresh:
                 stored.append(name)
             # ...and one value per day, for the comparison with his own
             # normal (body.py, E.V. 2026-12-03)

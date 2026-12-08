@@ -48,6 +48,10 @@ def save_credentials(email: str, password: str) -> None:
         json.dumps({"email": email.strip(), "password": password.strip()}).encode(),
         "jarvis-icloud", None, None, None, 0)
     CRED_PATH.write_bytes(blob)
+    try:
+        _state["calendars"] = None          # a new account's calendars, fetched afresh
+    except NameError:
+        pass
 
 
 def load_credentials() -> tuple[str, str] | None:
@@ -396,10 +400,18 @@ async def sync(client: Client | None = None) -> dict:
         client = Client(*creds)
         own = True                      # made here, closed here; one handed in is the caller's
     try:
-        if _state["calendars"] is None:
+        # THE LIST OF CALENDARS GOES STALE. It was fetched once and kept until
+        # an error, so the "JARVIS Health" calendar he creates after the new
+        # password (step 2 of docs/APPLE_WATCH_SETUP.md, after step 1 made a
+        # sync succeed) was never seen until a restart. Fetched again hourly,
+        # and on every sync while there is no health calendar in it.
+        cached = _state["calendars"]
+        if (cached is None or time.time() - float(_state.get("calendars_at") or 0.0) > 3600
+                or not any(is_health_calendar(c.get("name", "")) for c in cached)):
             principal = await client.principal()
             home = await client.home(principal)
             _state["calendars"] = await client.calendars(home)
+            _state["calendars_at"] = time.time()
         cals = _state["calendars"]
         now = dt.datetime.now()
         start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -411,7 +423,7 @@ async def sync(client: Client | None = None) -> dict:
                 comps = components(await client.events(
                     cal["url"], start - dt.timedelta(days=HEALTH_LOOKBACK_DAYS), now), "VEVENT")
                 _state["health_events"] = len(comps)
-                ingest_health_events(comps)
+                await asyncio.to_thread(ingest_health_events, comps)    # SQLite, off the loop
                 continue                    # telemetry, never agenda
             if "VEVENT" in cal["kinds"]:
                 for comp in components(await client.events(cal["url"], start, end), "VEVENT"):

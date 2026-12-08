@@ -27,7 +27,7 @@ def check(name, cond, detail=""):
 
 ROUTES = [
     ("take five", "sleep"), ("take ten", "sleep"), ("take five, jarvis.", "sleep"),
-    ("go to sleep", "sleep"), ("take a break", "sleep"),
+    ("go to sleep", "sleep"), ("take a break", "sleep"), ("give me five minutes", "sleep"),
     ("turn that off", "media_stop"), ("turn off the video", "media_stop"),
     ("stop the video", "media_stop"), ("kill the video", "media_stop"),
     ("pause the video", "media_pause"), ("pause", "media_pause"),
@@ -67,6 +67,12 @@ def main() -> int:
     said = S.say_sleep({"minutes": 5}, {})
     check("he hears when it will check in", said.startswith("Taking five, sir. I'll check in at "), said)
     check("an ordinary standby is unchanged", S.say_sleep({}, {}) == "Standing by.")
+    check("'give me five minutes' is a break, not a question (audit)",
+          S.slots_sleep("give me five minutes") == {"minutes": 5}, S.slots_sleep("give me five minutes"))
+    check("...but 'give me a minute to think about sleep' style questions stay questions",
+          S.slots_sleep("how many hours should i sleep") is None)
+    check("...and 'go to sleep in five minutes' is still a timer we don't have",
+          S.slots_sleep("go to sleep in 5 minutes") is None)
 
     from pathlib import Path
     orch = (Path(__file__).resolve().parents[1] / "orchestrator.py").read_text(encoding="utf-8")
@@ -228,6 +234,14 @@ def main() -> int:
     desk._unconfirmed = lambda i: True
     spoken = desk.compose(inc, SD.ALERT)[0]
     check("...and unconfirmed says so first", spoken.startswith("Possible shots fired, unconfirmed. "), spoken)
+    check("...and said ONCE, not 'Shots fired, sir. shots fired' (audit)",
+          spoken.lower().count("shots fired") == 1, spoken)
+    desk._unconfirmed = lambda i: False
+    told = dict(inc, summary="Shots fired on Elm Street, two people seen running")
+    sp2 = desk.compose(told, SD.URGENT)[0]
+    check("a summary that opens with it is not doubled either",
+          sp2.lower().count("shots fired") == 1 and sp2.startswith("Shots fired, sir."), sp2)
+    desk._unconfirmed = lambda i: True
     other = dict(inc, types=["structure_fire"], label="a working fire", family="fire")
     desk._unconfirmed = lambda i: False
     check("other calls are unchanged", desk.compose(other, SD.URGENT)[0].startswith("Scanner, sir: "))

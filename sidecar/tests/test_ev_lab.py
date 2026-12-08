@@ -112,6 +112,9 @@ def main() -> int:
     r = run(good, est={"error": "the slicer refused that"})
     check("a slicer refusal is said, never an invented estimate",
           "wouldn't take it" in r["spoken"] and "grams" not in r["spoken"], r["spoken"])
+    r = run(good, est={"error": "PrusaSlicer is not installed"})
+    check("a slicer that could not RUN is not the part failing (audit)",
+          r["problems"] == [] and "couldn't run the slicer" in r["spoken"], (r["problems"], r["spoken"]))
 
     async def none_inspect(path="", name=""):
         return {"error": "I don't have a model to check, sir"}

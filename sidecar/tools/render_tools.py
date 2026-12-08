@@ -257,6 +257,11 @@ async def make_hologram(description: str = "", image_path: str = "", tier: int =
             if q["found"] in ("model", "dimensions"):
                 ask = ask.replace("Shall I", f"{est.spoken(secs).capitalize()}. "
                                              f"Shall I", 1)
+            # TWO SYSTEMS THAT WOULD FIGHT (E.V., 2026-12-07): said before he
+            # commits, as a fact to weigh, never a refusal.
+            import conflicts
+            ask = conflicts.add_to_question(
+                ask, await conflicts.render_warning(5 if q["route"] == "fetch" else t, detailed))
             # THE ANSWER RUNS WHAT HE AGREED TO. These args used to carry the
             # pre-scout tier and the scouted photo regardless of the route, so
             # "Somebody's already made one — shall I fetch it?" / "yes" ran
@@ -310,10 +315,12 @@ async def make_hologram(description: str = "", image_path: str = "", tier: int =
                                 "then ask. Never lead with how long it takes.")}
 
     if not confirmed and seconds > est.ask_threshold():
+        import conflicts
         return {"_ask": {
             "subject": label,
-            "question": (f"That's {est.spoken(seconds)}{est.confidence_note(est_key)}, sir. "
-                         f"Shall I?"),
+            "question": conflicts.add_to_question(
+                f"That's {est.spoken(seconds)}{est.confidence_note(est_key)}, sir. Shall I?",
+                await conflicts.render_warning(t, detailed)),
             "tool": "make_hologram",
             # confirmed=True, so answering "go ahead" runs this same tool and
             # takes the other path rather than asking again.
@@ -371,6 +378,11 @@ async def make_hologram(description: str = "", image_path: str = "", tier: int =
                             exc_info=True)
         return r
 
+    # A heavy render short enough to start without a question still hears
+    # what is in its way - measured BEFORE it joins the queue, or it would
+    # count itself. A confirmed one already heard it in the question.
+    import conflicts
+    warn = "" if confirmed else await conflicts.render_warning(t, detailed)
     sub = queue.submit(t, label, job, estimate_key=est_key)
     if sub.get("error"):
         return sub
@@ -378,6 +390,8 @@ async def make_hologram(description: str = "", image_path: str = "", tier: int =
     spoken = (f"Starting now, sir — {sub['estimate_spoken']}."
               if not behind else
               f"It's queued behind {behind} other{'s' if behind > 1 else ''}, sir.")
+    if warn:
+        spoken += " " + warn
     return {"started": True, "tier": t, "label": label, **sub,
             "note": create3d.note_for(t, desc, image_path), "spoken": spoken}
 

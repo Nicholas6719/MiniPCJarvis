@@ -5985,3 +5985,88 @@ Traps found on the way:
   event with the readings in its notes to a "JARVIS Health" calendar - no prompt, no
   token on the phone.
 - "systems check" moved from stats to diagnostics (seed-clash gate).
+
+### 2026-12-07 - E.V. steps 3 to 6: the rest of the plan
+
+Step 3 (commit 71d9485): `body.py` - the watch readings land in `health_daily` (one
+value per metric per day); today is compared with HIS median of the prior 30 days
+(needs 7) and only clear departures are said, as a question ("Here's what I noticed,
+sir: ... Anything going on?"), plus late nights from his own transcript (1-5 AM on 3 of
+the last 7 nights). Transport: a daily Shortcut writes JSON into an event in his
+"JARVIS Health" iCloud calendar; `icloud.ingest_health_events` hands it to
+`tools.health`. iCloud was REFUSING the sign-in (401) silently for weeks - now a
+diagnostics FAULT and a 6-hourly warning. HIS PART (at the end): new app-specific
+password via `/icloud email password` on Telegram, then the Shortcut in
+docs/APPLE_WATCH_SETUP.md. Gate: tests/test_ev_body.py.
+
+Steps 3b-6 (this commit). Gate for all of it: tests/test_ev_more.py (in the build).
+- Room level: `audio/io.py` `Microphone._level` keeps ONE number a minute (mean power,
+  dBFS) in `mic.minute_levels` (24 h), skipping blocks within 2 s of
+  `speaker.last_write_at` (his own voice is not the room). No audio is kept.
+- `tools/wellbeing.py` (watcher, 60 s): 2 h at the screen without a 5-minute idle
+  break -> one nudge with the why (20-20-20, stand, water), again every 90 min; a loud
+  room = 16 of the last 20 minutes >= 18 dB over the 20th percentile of the day
+  (needs 2 h of readings, muted-mic minutes ignored), once per 3 h; both = one
+  overload line. Spoken only when he is present, never to the phone, never during
+  focus. "How long have I been at the screen" / "is it loud in here" answer it.
+- `focus.py`: "focus mode" / "focus for 45 minutes" / "hold my notifications" ->
+  `delivery._deliver` holds everything except URGENT, his reminders and watches he
+  asked for (outcome "held for focus" in the ledger); "disengage" or the clock ->
+  one summary (count + first sentence of the latest three); the spoken ones are
+  marked replayed so "what did I miss" does not repeat them. Windows' own DND is NOT
+  touched (registry value only re-read after sign-out) - he is told Windows+N.
+- `conflicts.py`: a heavy render (tiers 3/4/6 or detailed) gets one sentence before
+  "Shall I?" when memory >= 85%, the chip >= 85 C, another render is queued, or
+  another program holds >= 2 cores. Also a diagnostics check (`check_conflicts`).
+- `tools/compare.py`: "compare these two" - the two newest pictures side by side
+  (newest left, each panel capped at 2x its height) or one settled camera frame of
+  two held things, through Gemma 3 4B vision; never names people.
+- `tools/calculate.py`: the model-visible SAFE `calculate` tool (AST whitelist, power
+  caps). `company.turn_hint`: a physics question gets a "show the formula, numbers in
+  with units, result with units, use calculate" note and lifts `_no_tools_first`.
+- `tools/workstation.py`: "show me the workstation" = the HUD brief stage (no front-end
+  change) with Machine / Systems (the diagnostics) / Lab / Body / Focus; every line
+  carries its own label because his window is the compact one.
+- `company.py` (NOT `companion` - that name is the window-shrinking companion mode in
+  tools/office.py): "keep me company" = an hour of warm turns with occasional nudges
+  toward real people; "do you recognise me" = `biometric.face_confirm` against HIS
+  profile only. CRISIS RULE: a self-harm sentence skips every reflex, every pending
+  question and clarification ("kill X" means close an app!) and gets a note with 988
+  and 911. Applies in every mode.
+- `tools/pulse.py`: webcam rPPG ESTIMATE (20 s, forehead green channel, FFT 0.75-3 Hz).
+  Refuses when the camera's dark-room lift is on (it rewrites the very signal), when
+  the face is missing from > 20% of frames, or when SNR < 9 (simulated: noise 2-6,
+  weak real pulse 12+). Always "an estimate from the camera, not a medical reading";
+  never stored with the watch readings.
+
+Audit (2026-12-07: /code-review high on this diff, plus a fresh-eyes review of steps
+1-3; every finding fixed and gated):
+- `render_queue.queue.busy` is a PROPERTY. `queue.busy()` raised inside try/except in
+  thermal_watch (step 2), so "no render running" was ALWAYS assumed - the away-load
+  line could blame a render. Fixed in thermal_watch and conflicts.
+- Focus mode was holding the scanner's danger calls (kinds `scanner`/`scanner_local`
+  are ALERT, not URGENT). They pass now; only `scanner_fyi` is held.
+- icloud cached the calendar list until an error, so the "JARVIS Health" calendar he
+  creates AFTER the new password would never be seen until a restart. Refreshed hourly
+  and every sync while no health calendar is in it; cleared on new credentials.
+- The Shortcut was set for 8:00 but the morning brief is 7:30 - the brief could never
+  see today's readings. The doc now says 7:00.
+- Calendar-lookback events were stored as "what my watch says now"; older than 6 h
+  they go to the daily record only.
+- "give me five minutes" was refused by slots_sleep's question guard ("give me...").
+- A slicer that could not RUN was logged as the part failing.
+- "Shots fired, sir. shots fired on..." - the lead is no longer repeated.
+- Process scans, the body's SQLite and sync diagnostics run off the event loop.
+- The pulse estimate waits up to 4 s for the camera's dark-lift to clear after opening
+  (the first settling frames are dark); conflicts never blame a render's own workers.
+
+Traps found on the way:
+- `@dataclass` sits directly on `class Skill`; helpers inserted above the class must
+  go above the decorator, or the import dies with "'function' object has no
+  attribute '__mro__'".
+- The switch canon took "focus for 45 minutes" / "focus mode" (switch to APP), the open
+  canon took "start focus mode" / "open the workstation", the close canon took "exit
+  focus mode" and "kill myself", and the correction canon took "no interruptions"
+  (which would have UNLEARNED his last reflex). All excluded; all in the gate.
+- Heredoc patches still eat backslashes: patch scripts are written with the Write
+  tool and run as files.

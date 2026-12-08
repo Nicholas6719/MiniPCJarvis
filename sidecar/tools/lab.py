@@ -154,9 +154,13 @@ async def print_test(name: str = "") -> dict:
         if est.get("filament_g"):
             bits.append(f"{float(est['filament_g']):.0f} grams of filament")
         said.append("It would take " + " and ".join(bits) + ".")
-    elif est.get("error"):
+    elif str(est.get("error") or "").startswith("the slicer refused that"):
         found.append("the slicer refused it")
         said.append("The slicer wouldn't take it, so I have no time or filament estimate.")
+    elif est.get("error"):
+        # PrusaSlicer missing, a timeout, a profile: the SLICER failed, not the
+        # part, so nothing goes in the failure log against it.
+        said.append("I couldn't run the slicer just now, so I have no time or filament estimate.")
     said.append(NO_PRINTER)
     record("print_test", subject, FAIL if found else PASS, "; ".join(found))
     return {"name": subject, "problems": found, "check": {k: v for k, v in chk.items() if k != "spoken"},

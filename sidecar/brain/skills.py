@@ -1117,7 +1117,14 @@ def slots_sleep(t: str) -> dict | None:
     and 'how many hours should I sleep' is a question about sleep, not a dismissal.
     'wake up' embeds NEAR the sleep seeds (same topic) — without the guard he answers
     a wake request by going back to sleep."""
-    if _PC_NOT_JARVIS.search(t) or _SLEEP_QUESTION.search(t):
+    if _PC_NOT_JARVIS.search(t):
+        return None
+    # "give me five minutes" starts with "give me", which reads as a question
+    # below - but a number of minutes is a break, not a question (E.V. audit).
+    early = break_minutes(t)
+    if early and not re.search(r"\bin\s+(?:a|an|one|\d+)\s*(?:hours?|minutes?|min)\b", t):
+        return {"minutes": early}
+    if _SLEEP_QUESTION.search(t):
         return None
     if re.search(r"\bwake\b|\bget up\b|\bcome back\b|\bi'?m back\b|\bmorning\b", t):
         return None
@@ -2855,6 +2862,46 @@ def say_windows(_: dict, res: dict) -> str:
 
 # ---------- skill table ----------
 
+def _tool_words(_s: dict, r: dict) -> str:
+    """The tool already wrote the sentence; say it."""
+    return str((r or {}).get("spoken") or (r or {}).get("error") or "Done, sir.")
+
+
+def _announce(first: str):
+    """For speak_first skills: the announcement now, the tool's own words after."""
+    def speak(_s: dict, r: dict) -> str:
+        if not r:
+            return first
+        return str(r.get("spoken") or r.get("error") or "")
+    return speak
+
+
+_FOCUS_NUM = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "twenty five": 25, "thirty": 30,
+              "forty": 40, "forty five": 45, "fifty": 50, "sixty": 60, "ninety": 90,
+              "one": 1, "two": 2, "three": 3, "four": 4}
+
+
+def focus_minutes(text: str) -> int:
+    """Minutes from "focus for 45 minutes" / "an hour" / "two hours"; 0 if none."""
+    t = (text or "").lower().replace("-", " ")
+    if re.search(r"\bhalf (?:an|a) hour\b", t):
+        return 30
+    if re.search(r"\b(?:an|one) hour and a half\b|\ban hour and thirty\b", t):
+        return 90
+    if re.search(r"\b(?:an|one) hour\b", t):
+        return 60
+    m = re.search(r"\b(\d{1,3})\s*(minutes?|mins?|hours?|hrs?)\b", t)
+    if m:
+        n = int(m.group(1))
+        return n * 60 if m.group(2).startswith("h") else n
+    for word in sorted(_FOCUS_NUM, key=len, reverse=True):
+        m = re.search(r"\b" + word + r"\s+(minutes?|hours?)\b", t)
+        if m:
+            n = _FOCUS_NUM[word]
+            return n * 60 if m.group(1).startswith("h") else n
+    return 0
+
+
 @dataclass
 class Skill:
     name: str
@@ -3247,7 +3294,8 @@ def _to_second_person(s: str) -> str:
     return out[0].upper() + out[1:] if out else out
 
 
-from brain import mathskill as _mathskill   # noqa: E402  (pure text, no cycle)
+from brain import mathskill as _mathskill
+from tools import compare as _compare     # E.V. compare these two (2026-12-07)   # noqa: E402  (pure text, no cycle)
 from brain import protocols as _protocols   # noqa: E402  (pure text, no cycle)
 
 
@@ -4435,6 +4483,57 @@ SKILLS: list[Skill] = [
     # that word is JARVIS's own reminders, the skill above.
     # HOW AM I DOING (E.V., 2026-12-03): today's watch readings against his
     # own 30-day normal; "how did i sleep" stays the plain reading.
+    # E.V. STEPS 3b-6 (2026-12-07). Focus mode, compare these two, the
+    # workstation view, company, "do you recognise me", the webcam pulse
+    # estimate, and the screen/room clock. Each tool says its own words.
+    Skill("focus_on", "_focus_on", [
+        "focus mode", "turn on focus mode", "start focus mode", "i need to focus",
+        "focus for forty five minutes", "focus for an hour", "hold my notifications",
+        "hold my messages", "do not disturb", "don't disturb me", "no interruptions please",
+        "i need to concentrate", "deep work mode", "hold everything for an hour"],
+        slots=lambda t: ({"minutes": focus_minutes(t)} if focus_minutes(t) else {}),
+        speak=_tool_words),
+    Skill("focus_off", "_focus_off", [
+        "disengage", "end focus mode", "turn off focus mode", "stop focus mode",
+        "focus mode off", "i'm done focusing", "you can interrupt me again",
+        "release my notifications", "what came in while i was focused"],
+        speak=_tool_words),
+    Skill("compare_two", "_compare_two", [
+        "compare these two", "compare these two pictures", "compare these two things",
+        "compare the last two screenshots", "what's the difference between these two",
+        "which of these two is better", "compare what i'm holding", "how do these two differ",
+        "compare my last two pictures", "look at these two and compare them"],
+        slots=lambda t: {"source": _compare.source_of(t)},
+        speak=_announce("Let me have a look at both, sir."), speak_first=True),
+    Skill("workstation", "_workstation", [
+        "show me the workstation", "workstation view", "show the workstation",
+        "pull up the workstation", "put every system on screen", "show me all systems",
+        "system overview", "give me the full picture of the machine"],
+        speak=_tool_words),
+    Skill("company_on", "_company_on", [
+        "keep me company", "can you keep me company", "i need someone to talk to",
+        "i'm lonely", "i feel lonely", "talk with me for a while", "i just want to talk",
+        "can we just talk for a bit", "stay and talk with me"],
+        speak=_tool_words),
+    Skill("company_off", "_company_off", [
+        "thanks for the company", "that's enough company", "end company mode",
+        "you can stop keeping me company", "thanks for keeping me company"],
+        speak=_tool_words),
+    Skill("recognise_me", "_recognise_me", [
+        "do you recognize me", "do you recognise me", "do you recognize my face",
+        "can you tell it's me", "is that me on the camera", "check my face",
+        "verify my face", "do you know my face"],
+        speak=_tool_words),
+    Skill("pulse_estimate", "_estimate_pulse", [
+        "estimate my heart rate from the camera", "check my pulse with the camera",
+        "take my pulse", "read my pulse from the webcam", "measure my heart rate with the camera",
+        "scan my heart rate", "use the camera to check my pulse"],
+        speak=_announce("Hold still and face the camera for twenty seconds, sir."), speak_first=True),
+    Skill("wellbeing_status", "_wellbeing_status", [
+        "how long have i been at the screen", "how long have i been on the computer",
+        "how loud is it in here", "is it loud in here", "how's the noise in here",
+        "have i taken a break", "how long since my last break"],
+        speak=_tool_words),
     Skill("how_am_i", "_how_am_i", [
         "how am i doing physically", "how's my body doing", "check in on my health",
         "anything off with my body", "am i run down", "how do my readings compare to normal",
@@ -4758,7 +4857,7 @@ SKILLS: list[Skill] = [
         "i don't need you at the moment", "go quiet for now", "go dormant",
         "power down", "shut yourself down for now",
         "that's all i need", "that's all i needed", "that's all i wanted",
-        "take five", "take ten", "leave me be", "leave me to it",
+        "take five", "take ten", "give me five minutes", "give me ten minutes", "leave me be", "leave me to it",
         "out of sight", "later jarvis", "see you jarvis", "adios jarvis",
         "go to standby", "standby mode", "enter standby", "back to standby",
         "you're off duty", "off duty", "take the night off", "clock out",

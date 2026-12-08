@@ -27,7 +27,7 @@ never shows it as part of your day.
 name it exactly **JARVIS Health** (put it in iCloud, not "On My iPhone").
 
 **Then the automation:** Shortcuts app → **Automation** → **+** →
-**Time of Day** → **8:00 AM**, **Daily** → choose **Run Immediately** →
+**Time of Day** → **7:00 AM** (before the 7:30 morning brief, so it can use them), **Daily** → choose **Run Immediately** →
 **New Blank Automation**. Add these actions in order:
 
 1. **Find Health Samples** → Type **Resting Heart Rate** → add filter

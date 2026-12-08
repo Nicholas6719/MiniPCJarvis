@@ -549,6 +549,19 @@ class Delivery:
         if tier != URGENT and time.time() < self.mute_until:
             await bus.emit("proactive_held", text=text, tier=tier, subject=subject)
             return {"delivered": "nothing", "why": "muted for a test", "tier": tier}
+        # FOCUS MODE (E.V., 2026-12-07). He asked not to be interrupted: held
+        # for the summary he hears when it ends. Never an emergency, never his
+        # own reminders or a watch he asked for (focus.PASS_KINDS). NOTABLE is
+        # already held for the brief, so it keeps going there.
+        if tier != NOTABLE:
+            try:
+                from focus import focus as _focus
+                if _focus.should_hold(tier, kind):
+                    _focus.hold(text, tier, subject)
+                    await bus.emit("proactive_held", text=text, tier=tier, subject=subject)
+                    return {"delivered": "held for focus", "why": "focus mode", "tier": tier}
+            except Exception:
+                log.debug("focus check failed; delivering normally", exc_info=True)
 
         present = is_present()
         # NOTABLE never interrupts and is not worth a message on its own: it

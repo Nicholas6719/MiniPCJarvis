@@ -2490,8 +2490,20 @@ class ScannerDesk:
         # SHOTS FIRED LEADS (E.V., 2026-12-03): the first two words he hears
         # are the danger, not "From the scanner". Only the spoken lead
         # changes; the gate that decides whether it is sent is untouched.
-        if "shots_fired" in (inc.get("types") or []):
+        shots_lead = "shots_fired" in (inc.get("types") or [])
+        if shots_lead:
             lead = "Possible shots fired, unconfirmed. " if unconfirmed else "Shots fired, sir. "
+
+        def after_lead(s: str) -> str:
+            """The lead already said it: "Shots fired, sir. On Elm Street...",
+            not "Shots fired, sir. shots fired on Elm Street..." (audit 2026-12-07)."""
+            if not shots_lead:
+                return s
+            rest = re.sub(r"^(?:possible\s+|reported\s+|report\s+of\s+)?shots?\s+fired\b[\s,:;.-]*",
+                          "", s, flags=re.I)
+            if not rest:
+                return ""
+            return rest[0].upper() + rest[1:]
         town = inc.get("town") or ""
         unnamed = (inc.get("types") or []) == [rules.PAGED]
         if inc.get("burst") and not inc.get("types"):
@@ -2510,12 +2522,14 @@ class ScannerDesk:
                 s += f", {where}"
             elif town and town != home_town().name and "mile" not in s:
                 s += f", {miles_words(inc.get('miles'))}"
-            spoken = lead + s + "."
+            s = after_lead(s)
+            spoken = (lead + s + ".") if s else lead.rstrip()
         elif unnamed:
             spoken = f"From the scanner: {lab.spoken} toned a station out{spoken_at}" + \
                 (f" {where}" if where else "") + ". I couldn't make out what for."
         else:
-            spoken = lead + f"{label}{spoken_at}" + (f" {where}" if where else "") + "."
+            body_ = after_lead(f"{label}{spoken_at}" + (f" {where}" if where else ""))
+            spoken = (lead + body_ + ".") if body_ else lead.rstrip()
         extra = self._spoken_details(inc) if not update else ""
         return spoken + (f" {extra}" if extra else ""), self.written(inc, tier, update)
 

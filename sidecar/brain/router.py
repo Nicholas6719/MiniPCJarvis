@@ -58,7 +58,7 @@ _CANON = [
     # (pattern, replacement) — applied to seeds AND queries so embeddings encode intent, not objects
     # meta-requests first: they contain other commands inside them
     (r"^(?:from now on[, ]*|ok[, ]*|okay[, ]*)?(?:when(?:ever)? i say|if i say|teach you).*", "when i say PHRASE do ACTION"),
-    (r"^(?:no|nope|wrong|not that|that's wrong|that is wrong|that's not)\b.*", "no i meant ACTION"),
+    (r"^(?:no|nope|wrong|not that|that's wrong|that is wrong|that's not)\b(?!\s+(?:interruptions?|disturbances?|distractions?|notifications?)\b).*", "no i meant ACTION"),
     # A SHOP IS A SHOP. "find a keyboard on best buy" embedded beside the
     # web-search seeds and got a page of links; the site-search seeds are
     # all "on amazon". The slots read the ORIGINAL words, so the site is kept.
@@ -128,7 +128,7 @@ _CANON = [
     # ...but not "focus on image three" / "focus on number 8": a picture on
     # screen, not a window. The rewrite made it "switch to APP" at 1.00, the
     # switch guard refused it, and the retry landed on open_app (2026-09-06).
-    (r"(?!.*\b(?:version|edit|revision|full[ -]?screen|full size|full window)\b)\b(?:switch (?:over )?to|focus on|focus|go back to|jump to|bring me to)\s+"
+    (r"(?!.*\b(?:version|edit|revision|full[ -]?screen|full size|full window|mode|minutes?|mins?|hours?|notifications|session)\b)\b(?:switch (?:over )?to|focus on|focus|go back to|jump to|bring me to)\s+"
      r"(?!(?:on\s+)?(?:the\s+)?(?:image|picture|photo|pic|number|no\.?|#)\s*(?:number\s*)?"
      r"(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)"
      r"(?:the\s+|my\s+)?[a-z0-9 .+#-]{2,40}(?:\s+window|\s+app)?$", "switch to APP"),
@@ -175,10 +175,10 @@ _CANON = [
     # "open APP" and went looking for a program called hologram to run.
     # ...and "open a new project file, index as Mark II" is the workspace
     # (2026-09-06), not a program called "new project file".
-    (r"\b(?:open|launch|start|run|fire up|bring up|put on)\s+(?:up\s+)?(?!(?:the\s+|my\s+|that\s+|this\s+|some\s+|a\s+|an\s+)?(?:new\s+project|projects?|sound|audio|volume|music|tunes|camera|webcam|hologram|holo|pod bay|desktop|documents|docs|downloads|pictures|photos|along|away|off|over|back|ahead|again|yourself|himself|article|articles|story|link|links|source|page|(?:full\s+|quick\s+)?(?:diagnostics?|systems?\s+check|system\s+test|self[\s-]test)|(?:print\s+)?tests?)\b)(?:the\s+|my\s+)?[a-z0-9 .+#-]{2,40}", "open APP"),
+    (r"\b(?:open|launch|start|run|fire up|bring up|put on)\s+(?:up\s+)?(?!(?:the\s+|my\s+|that\s+|this\s+|some\s+|a\s+|an\s+)?(?:new\s+project|projects?|sound|audio|volume|music|tunes|camera|webcam|hologram|holo|pod bay|desktop|documents|docs|downloads|pictures|photos|along|away|off|over|back|ahead|again|yourself|himself|article|articles|story|link|links|source|page|(?:full\s+|quick\s+)?(?:diagnostics?|systems?\s+check|system\s+test|self[\s-]test)|(?:print\s+)?tests?|focus(?:\s+mode)?|workstation(?:\s+view)?|company\s+mode)\b)(?:the\s+|my\s+)?[a-z0-9 .+#-]{2,40}", "open APP"),
     # ...and "close the project file" is the workspace, not a program: folded
     # onto "close APP" it was byte-identical to "close spotify" (2026-09-06).
-    (r"\b(?:close|quit|exit|kill)\s+(?!(?:the\s+|my\s+|this\s+|that\s+)?(?:sound|audio|volume|music|camera|webcam|hologram|holo|speakers|pc|computer|projects?|videos?|movie|film|stream)\b)(?:the\s+|my\s+)?[a-z0-9 .+#-]{2,40}", "close APP"),
+    (r"\b(?:close|quit|exit|kill)\s+(?!(?:the\s+|my\s+|this\s+|that\s+)?(?:sound|audio|volume|music|camera|webcam|hologram|holo|speakers|pc|computer|projects?|videos?|movie|film|stream|focus(?:\s+mode)?|workstation|company\s+mode|myself|yourself|me)\b)(?:the\s+|my\s+)?[a-z0-9 .+#-]{2,40}", "close APP"),
     # "3d" must survive the digit rule below. It is the word that distinguishes
     # "create a 3D image of that" — which builds a mesh in the background — from
     # any other kind of image, and "Nd" is not a word anything can route on.
