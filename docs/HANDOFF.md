@@ -6070,3 +6070,47 @@ Traps found on the way:
   (which would have UNLEARNED his last reflex). All excluded; all in the gate.
 - Heredoc patches still eat backslashes: patch scripts are written with the Write
   tool and run as files.
+
+### 2026-12-08 - the watch feed, rebuilt so he never builds a Shortcut by hand
+
+He asked for setup to be "extremely foolproof and simple, because we struggled with
+this for a while", triggered by Messages, with readings "at least every 15, 20, 30
+minutes". The hand-built 7:00 AM Shortcut and the "JARVIS Health" calendar are gone.
+
+- `apple/make_shortcut.py` generates `apple/JARVIS Health.shortcut` (unsigned,
+  deterministic; the gate compares the committed file byte for byte with `build()`,
+  so REGENERATE after any generator change). `apple/install_on_mac.sh` signs it on
+  the Mac (`shortcuts sign --mode anyone`) and opens it. `apple/MAC_SETUP_FOR_CLAUDE.md`
+  is the brief for a Claude session on his MacBook. Claude never types the password.
+- Trigger: personal automation "Messages Is Opened", Run Immediately. iOS cannot
+  read Health while locked, so no timer can work. Every run writes the core part
+  (hourly heart rate, resting HR, steps, active calories; Group By + Fill Missing,
+  so it can never show "no samples found"). The first run after 05:00 marks the
+  day in iCloud Drive `Shortcuts/jarvis-health-day.txt` FIRST, then writes the HRV,
+  sleep, respiratory rate and blood oxygen parts, each as its own event so one
+  failure costs only itself. Sleep can't be grouped, so a night without the watch
+  shows one alert that morning, never twice.
+- Transport: events in his DEFAULT calendar dated now-3650 days (never visible).
+  `icloud.health_loop` (every `phone.icloud_health_minutes`, default 5) REPORTs
+  that window, takes SUMMARY "JARVIS Health" + marker "JARVIS-HEALTH", ingests
+  through `tools.health.ingest_shortcut` and DELETEs them. Raw notes are kept in
+  `%APPDATA%\JARVIS\health_last_<part>.txt`. Dedup is on `int(sent):part`.
+- `volatile.put(ts=)`: an older reading never overwrites a newer one.
+- One-time Telegram confirmations (silent tier): "Your watch is connected, sir..."
+  on the first core part; after the first daily part, plus 15 minutes of settling
+  time (or all four parts), a message listing what came and what DIDN'T. That is
+  how an unverified type label shows up on day one.
+- `body.after_readings()`: readings that land after the 07:30 brief still get the
+  day's check-in once (NOTABLE, subject "body"); the brief saying it counts as told.
+- The calendar list now refreshes hourly only (the "refetch while no health
+  calendar" rule was removed together with the calendar).
+
+UNVERIFIED type labels: "Respiratory Rate", "Oxygen Saturation" (alternative "Blood
+Oxygen": `--spo2-label`), "Heart Rate Variability" (Pahlavan's generator uses it;
+the Viticci validator doesn't know it). All three sit in the daily block, after
+sleep, ordered so a bad label blocks nothing that matters. Proven labels: Heart
+Rate, Resting Heart Rate, Steps, Active Calories, Sleep.
+
+Gate: `tests/test_health_feed.py` (in build_sidecar.cmd after test_ev_more).
+His part still pending: new app password pasted into Telegram, the Mac brief,
+one hand run on the iPhone and the Messages automation.

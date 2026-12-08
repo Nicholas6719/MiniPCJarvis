@@ -188,6 +188,26 @@ def check_in(day: str | None = None, now: float | None = None) -> str:
     return s + "Anything going on?"
 
 
+KEY_TOLD = "body:told_day"      # the day the check-in was said, by the brief or after it
+
+
+def _told_today() -> bool:
+    try:
+        import volatile
+        got = volatile.get(KEY_TOLD)
+        return bool(got and (got.get("value") or {}).get("day") == dt.date.today().isoformat())
+    except Exception:
+        return False
+
+
+def _mark_told() -> None:
+    try:
+        import volatile
+        volatile.put(KEY_TOLD, {"day": dt.date.today().isoformat()}, source="body")
+    except Exception:
+        log.debug("body: could not mark the check-in told", exc_info=True)
+
+
 def lines() -> list[tuple[str, str]]:
     """For the morning brief: one (spoken, written) line, or nothing."""
     try:
@@ -195,7 +215,28 @@ def lines() -> list[tuple[str, str]]:
     except Exception:
         log.debug("body check-in failed", exc_info=True)
         return []
+    if said:
+        _mark_told()
     return [(said, said)] if said else []
+
+
+FIRST_BRIEF_DONE = (7, 55)      # the 07:30 brief plus its grace
+
+
+def after_readings(now: float | None = None) -> str:
+    """Readings now arrive whenever he opens Messages, so on many days they
+    land AFTER the 07:30 brief has gone out without them. Then the check-in
+    is owed once that day - only when something is clearly off - and the
+    caller sends it as a NOTABLE (held for the next brief, never an
+    interruption). Synchronous (SQLite); returns the sentence, or ""."""
+    now = time.time() if now is None else now
+    t = dt.datetime.fromtimestamp(now)
+    if (t.hour, t.minute) < FIRST_BRIEF_DONE or _told_today():
+        return ""
+    said = check_in()
+    if said:
+        _mark_told()
+    return said
 
 
 async def _how_am_i(_: str = "") -> dict:

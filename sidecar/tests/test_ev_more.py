@@ -535,18 +535,20 @@ def audit_steps_1_3() -> None:
 
     real_state = dict(icloud._state)
     try:
+        # 2026-12-08: the v2 feed needs no calendar of its own (it uses his
+        # default one), so the list is no longer fetched on EVERY sync while a
+        # "JARVIS Health" calendar is missing - only hourly, which still finds
+        # a calendar he creates while JARVIS runs.
         icloud._state["calendars"] = None
         asyncio.run(icloud.sync(Client()))
-        have_health["on"] = True                     # he creates the calendar while JARVIS runs
+        have_health["on"] = True                     # he creates a calendar while JARVIS runs
         asyncio.run(icloud.sync(Client()))
-        cals = icloud._state["calendars"] or []
-        check("a health calendar created while running is found on the next sync",
-              any(c["name"] == "JARVIS Health" for c in cals) and seen["calendars"] == 2, (seen, cals))
-        asyncio.run(icloud.sync(Client()))
-        check("...and once found, the list is not fetched every sync", seen["calendars"] == 2, seen)
+        check("the calendar list is not fetched on every sync", seen["calendars"] == 1, seen)
         icloud._state["calendars_at"] = time.time() - 4000
         asyncio.run(icloud.sync(Client()))
-        check("...but it is refreshed hourly", seen["calendars"] == 3, seen)
+        cals = icloud._state["calendars"] or []
+        check("...it is refreshed hourly, which finds a calendar created while running",
+              any(c["name"] == "JARVIS Health" for c in cals) and seen["calendars"] == 2, (seen, cals))
     finally:
         icloud._state.clear()
         icloud._state.update(real_state)
@@ -562,8 +564,11 @@ def audit_steps_1_3() -> None:
     health.ingest_payload('{"resting_heart_rate": 61}', when=time.time() - 600)
     v = volatile.get(health.KEY_PREFIX + "resting_heart_rate")
     check("...while this morning's event is", v and (v.get("value") or {}).get("value") == 61, v)
-    check("the Shortcut runs before the morning brief",
-          "7:00 AM" in (Path(__file__).resolve().parents[2] / "docs" / "APPLE_WATCH_SETUP.md").read_text(encoding="utf-8"))
+    # 2026-12-08: a clock trigger reads Health while the phone is locked, which
+    # iOS refuses - the Shortcut runs when he opens Messages instead.
+    doc = (Path(__file__).resolve().parents[2] / "docs" / "APPLE_WATCH_SETUP.md").read_text(encoding="utf-8")
+    check("the Shortcut runs when he opens Messages, never on a clock",
+          "Messages" in doc and "7:00 AM" not in doc and "Time of Day" not in doc)
 
 
 def main() -> int:

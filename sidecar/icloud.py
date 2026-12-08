@@ -307,6 +307,36 @@ class Client:
             raise RuntimeError(f"iCloud answered {code} to the events query")
         return _calendar_data(xml)
 
+    async def raw_events(self, cal_url: str, start: dt.datetime, end: dt.datetime) -> list[tuple[str, str]]:
+        """[(absolute href, calendar-data)] for the events in a window, NOT
+        expanded - the hrefs are what a DELETE needs."""
+        s, e = _ical_dt(start), _ical_dt(end)
+        body = (
+            '<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+            '<d:prop><d:getetag/><c:calendar-data/></d:prop>'
+            '<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">'
+            f'<c:time-range start="{s}" end="{e}"/></c:comp-filter></c:comp-filter></c:filter>'
+            '</c:calendar-query>')
+        code, xml = await self.request("REPORT", cal_url, body, depth="1")
+        if code >= 400:
+            raise RuntimeError(f"iCloud answered {code} to the events query")
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError:
+            return []
+        out = []
+        for resp in root.findall(f"{DAV}response"):
+            href = resp.find(f"{DAV}href")
+            data = resp.find(f".//{CAL}calendar-data")
+            if href is not None and data is not None and (href.text or "").strip():
+                out.append((self._abs(href.text.strip(), cal_url), data.text or ""))
+        return out
+
+    async def delete(self, href: str) -> bool:
+        """Remove one event. Gone already (404) counts as done."""
+        code, _ = await self.request("DELETE", href)
+        return code in (200, 204, 404)
+
     async def todos(self, cal_url: str) -> str:
         body = (
             '<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
@@ -381,6 +411,218 @@ def ingest_health_events(comps: list[dict]) -> int:
     return n
 
 
+# ------------------------------------------------- the Shortcut's feed (v2)
+# apple/make_shortcut.py (2026-12-08): every time he opens Messages, the
+# "JARVIS Health" Shortcut writes his readings into his DEFAULT calendar as
+# events titled "JARVIS Health", dated 3,650 days in the past so they never
+# show in a calendar view, a widget or on his watch. Every few minutes this
+# finds them in whichever calendar they landed, hands the notes to
+# tools.health, and DELETES them, so nothing piles up. Only events whose title
+# is exactly "JARVIS Health" AND whose notes carry the JARVIS-HEALTH marker are
+# ever touched - nothing of his can match both.
+FEED_AGO_DAYS = 3650
+FEED_TITLE = "jarvis health"
+KEY_FEED_SEEN = "icloud:health_feed_seen"       # sent stamps already taken
+KEY_FEED_TOLD = "icloud:health_feed_told"       # what he has been told is arriving
+_feed_lock = asyncio.Lock()
+
+
+def _feed_window(now: dt.datetime | None = None) -> tuple[dt.datetime, dt.datetime]:
+    """The Shortcut dates its events now minus 3,650 days; ten days of slack
+    back (JARVIS was off) and two forward (clocks, time zones)."""
+    now = now or dt.datetime.now()
+    anchor = now - dt.timedelta(days=FEED_AGO_DAYS)
+    return anchor - dt.timedelta(days=10), anchor + dt.timedelta(days=2)
+
+
+def _keep_last_note(part: str, notes: str) -> None:
+    """The newest raw note of each kind, on his PC only, so a reading that does
+    not come through can be traced to the phone or to this parser."""
+    try:
+        safe = re.sub(r"[^a-z_]", "", (part or "unknown").lower())[:24] or "unknown"
+        (APP_DIR / f"health_last_{safe}.txt").write_text(notes[:65536], encoding="utf-8")
+    except Exception:
+        log.debug("could not keep the last health note", exc_info=True)
+
+
+def _ingest_feed(found: list[tuple[str, str]]) -> dict:
+    """The notes of the feed events, oldest first; each (sent, part) once.
+    Runs in a thread (SQLite)."""
+    from tools import health
+    import volatile
+    seen_doc = volatile.get(KEY_FEED_SEEN)
+    seen = list(((seen_doc or {}).get("value") or {}).get("keys") or [])
+    got = []
+    for href, notes in found:
+        parsed = health.parse_shortcut(notes)
+        sent = parsed["sent"].timestamp() if parsed and parsed.get("sent") else 0.0
+        got.append((sent, href, notes, parsed))
+    report = {"stored": 0, "parts": {}, "metrics": {}, "unreadable": 0}
+    for sent, href, notes, parsed in sorted(got, key=lambda x: x[0]):
+        if parsed is None:
+            report["unreadable"] += 1
+            continue
+        part = parsed.get("part") or "unknown"
+        _keep_last_note(part, notes)
+        key = f"{int(sent)}:{part}"
+        if key in seen:
+            continue
+        res = health.ingest_shortcut(notes)
+        seen.append(key)
+        report["stored"] += int(res.get("stored") or 0)
+        report["parts"][part] = report["parts"].get(part, 0) + 1
+        report["metrics"].update(res.get("readings") or {})
+    volatile.put(KEY_FEED_SEEN, {"keys": seen[-400:]}, source="icloud")
+    report["check_in"] = ""
+    if report["stored"]:
+        try:
+            import body
+            report["check_in"] = body.after_readings()
+        except Exception:
+            log.debug("body: after-readings check failed", exc_info=True)
+    return report
+
+
+async def pull_health(client: "Client", cals: list[dict]) -> dict:
+    """Find, read and delete the Shortcut's events. Never raises."""
+    found: list[tuple[str, str]] = []
+    start, end = _feed_window()
+    async with _feed_lock:
+        for cal in cals:
+            if "VEVENT" not in cal.get("kinds", ()):
+                continue
+            try:
+                rows = await client.raw_events(cal["url"], start, end)
+            except Exception as e:
+                log.debug("icloud: feed query failed for %s: %s", cal.get("name"), e)
+                continue
+            for href, ics in rows:
+                for comp in components(ics, "VEVENT"):
+                    if _text(comp, "SUMMARY").strip().lower() != FEED_TITLE:
+                        continue
+                    notes = _text(comp, "DESCRIPTION")
+                    if "JARVIS-HEALTH" not in notes[:200]:
+                        continue
+                    found.append((href, notes))
+                    break
+        if not found:
+            return {"found": 0}
+        report = await asyncio.to_thread(_ingest_feed, found)
+        deleted = 0
+        for href, _ in found:
+            try:
+                deleted += 1 if await client.delete(href) else 0
+            except Exception as e:
+                log.warning("icloud: could not delete a JARVIS Health event: %s", e)
+        report.update({"found": len(found), "deleted": deleted})
+        _state["feed_last"] = time.time()
+        if report.get("check_in"):
+            try:
+                from delivery import NOTABLE, delivery
+                await delivery.deliver(report["check_in"], NOTABLE,
+                                       key=f"body:{dt.date.today().isoformat()}", subject="body")
+            except Exception:
+                log.debug("icloud: could not queue the body check-in", exc_info=True)
+        log.info("icloud: watch feed - %d events (%s), %d readings, %d deleted",
+                 len(found), ",".join(f"{k}x{v}" for k, v in report["parts"].items()),
+                 report["stored"], deleted)
+        return report
+
+
+_SPOKEN = {"heart_rate": ("heart rate", "{:.0f} bpm"), "resting_heart_rate": ("resting heart rate", "{:.0f}"),
+           "steps": ("steps today", "{:,.0f}"), "active_energy": ("active calories", "{:,.0f}"),
+           "hrv": ("heart rate variability", "{:.0f} ms"), "sleep_hours": ("last night's sleep", "{:.1f} hours"),
+           "respiratory_rate": ("breathing", "{:.0f} a minute"), "blood_oxygen": ("blood oxygen", "{:.0f}%")}
+_DAILY_PARTS = ("hrv", "sleep", "respiratory_rate", "blood_oxygen")
+
+
+_METRIC_OF_PART = {"hrv": "hrv", "sleep": "sleep_hours", "respiratory_rate": "respiratory_rate",
+                   "blood_oxygen": "blood_oxygen"}
+DAILY_SETTLE_S = 15 * 60        # the once-a-day events can straddle two pulls; wait them out
+
+
+def feed_message(report: dict, told: dict, now: float | None = None) -> tuple[str, dict]:
+    """The one-time confirmations, so he knows on day one that it works: the
+    first time the every-run readings arrive, and - once the first morning's
+    events have had time to land - which once-a-day readings came through and
+    which did NOT (a type name the phone does not know shows up here)."""
+    now = time.time() if now is None else now
+    told = dict(told)
+    parts = set(report.get("parts") or {})
+    metrics = dict(told.get("metrics") or {})
+    metrics.update(report.get("metrics") or {})
+    told["metrics"] = metrics
+
+    def listing(names):
+        return ", ".join(f"{_SPOKEN[n][0]} {_SPOKEN[n][1].format(metrics[n])}" for n in names if n in metrics)
+
+    lines = []
+    if "core" in parts and not told.get("core"):
+        told["core"] = now
+        cur = listing(["heart_rate", "resting_heart_rate", "steps", "active_energy"])
+        lines.append("Your watch is connected, sir." + (f" Right now: {cur}." if cur else "") +
+                     " I'll get fresh readings each time you open Messages.")
+    if parts & set(_DAILY_PARTS) and not told.get("daily_first"):
+        told["daily_first"] = now
+    if told.get("daily_first") and not told.get("daily"):
+        wanted = [_METRIC_OF_PART[p] for p in _DAILY_PARTS]
+        complete = all(m in metrics for m in wanted)
+        if complete or now - float(told["daily_first"]) >= DAILY_SETTLE_S:
+            told["daily"] = now
+            have = listing(wanted)
+            missing = [_SPOKEN[m][0] for m in wanted if m not in metrics]
+            msg = "Your once-a-day readings came through" + (f": {have}." if have else ".")
+            if missing:
+                msg += (" Not coming through yet: " + ", ".join(missing) + ". Sleep and breathing need "
+                        "the watch on overnight. If one stays missing for a few days, tell Claude which.")
+            lines.append(msg)
+    return "\n\n".join(lines), told
+
+
+async def _tell_when_arriving(report: dict) -> None:
+    import volatile
+    told_doc = volatile.get(KEY_FEED_TOLD)
+    told = dict(((told_doc or {}).get("value") or {}))
+    if told.get("core") and told.get("daily"):
+        return                                         # both said, ever after: silent
+    text, new = feed_message(report, told)
+    if text:
+        from remote_telegram import telegram
+        await telegram.send_proactive(text, tier="brief")   # raises -> not marked told, said next time
+    if new != told:
+        volatile.put(KEY_FEED_TOLD, new, source="icloud")
+
+
+async def health_loop() -> None:
+    """The feed, every few minutes while iCloud is connected - so a reading
+    taken when he opens Messages is with JARVIS within about five minutes."""
+    await asyncio.sleep(90)
+    while True:
+        minutes = float(config.get("phone", "icloud_health_minutes", default=5))
+        try:
+            if connected():
+                creds = load_credentials()
+                if creds:
+                    client = Client(*creds)
+                    try:
+                        cals = _state.get("calendars")
+                        if not cals:
+                            principal = await client.principal()
+                            cals = await client.calendars(await client.home(principal))
+                            _state["calendars"], _state["calendars_at"] = cals, time.time()
+                        report = await pull_health(client, cals)
+                        await _tell_when_arriving(report)
+                    except PermissionError:
+                        pass                         # sync() says so, once every six hours
+                    except Exception as e:
+                        log.debug("icloud: watch feed pull failed: %s", e)
+                    finally:
+                        await client.close()
+        except Exception:
+            log.exception("icloud health loop")
+        await asyncio.sleep(max(60.0, minutes * 60))
+
+
 def _window_days() -> int:
     return int(config.get("phone", "icloud_days_ahead", default=7))
 
@@ -401,13 +643,11 @@ async def sync(client: Client | None = None) -> dict:
         own = True                      # made here, closed here; one handed in is the caller's
     try:
         # THE LIST OF CALENDARS GOES STALE. It was fetched once and kept until
-        # an error, so the "JARVIS Health" calendar he creates after the new
-        # password (step 2 of docs/APPLE_WATCH_SETUP.md, after step 1 made a
-        # sync succeed) was never seen until a restart. Fetched again hourly,
-        # and on every sync while there is no health calendar in it.
+        # an error, so a calendar he created later was never seen until a
+        # restart. Fetched again hourly. (The v2 feed needs no calendar of its
+        # own - it uses his default one - so there is nothing to wait for.)
         cached = _state["calendars"]
-        if (cached is None or time.time() - float(_state.get("calendars_at") or 0.0) > 3600
-                or not any(is_health_calendar(c.get("name", "")) for c in cached)):
+        if cached is None or time.time() - float(_state.get("calendars_at") or 0.0) > 3600:
             principal = await client.principal()
             home = await client.home(principal)
             _state["calendars"] = await client.calendars(home)

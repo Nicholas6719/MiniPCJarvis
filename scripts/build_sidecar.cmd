@@ -107,6 +107,7 @@ REM last thing that runs before a deploy, so it is where this gets caught.
 .venv\Scripts\python.exe tests\test_ev_lab.py || (echo EV LAB TEST FAILED & exit /b 1)
 .venv\Scripts\python.exe tests\test_ev_body.py || (echo EV BODY TEST FAILED & exit /b 1)
 .venv\Scripts\python.exe tests\test_ev_more.py || (echo EV MORE TEST FAILED & exit /b 1)
+.venv\Scripts\python.exe tests\test_health_feed.py || (echo HEALTH FEED TEST FAILED & exit /b 1)
 .venv\Scripts\python.exe tests\test_recording.py || (echo RECORDING TEST FAILED & exit /b 1)
 .venv\Scripts\python.exe tests\test_turn_model.py || (echo TURN MODEL TEST FAILED & exit /b 1)
 .venv\Scripts\python.exe tests\test_awareness.py || (echo AWARENESS TEST FAILED & exit /b 1)

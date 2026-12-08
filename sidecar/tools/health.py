@@ -132,6 +132,211 @@ def _normalise(name: str, num: float) -> float:
     return num
 
 
+def _store(name: str, num: float, when: float | None, source: str = "telegram") -> bool:
+    """One validated reading into the 'now' store and the daily record. True if
+    it was in range. `when` is when it was TAKEN (None = now)."""
+    spec = METRICS.get(name)
+    if not spec or num != num or num in (float("inf"), float("-inf")):
+        return False
+    _spoken, unit, lo, hi = spec
+    num = _normalise(name, num)
+    if not (lo <= num <= hi):
+        log.warning("health: %s=%s outside %s-%s, ignored", name, num, lo, hi)
+        return False
+    # A reading more than six hours old is history, not "what my watch says
+    # now": it goes to the daily record only.
+    if when is None or time.time() - float(when) <= 6 * 3600:
+        volatile.put(KEY_PREFIX + name, {"value": num, "unit": unit}, source=source, ts=when)
+    try:
+        import body
+        body.record(name, num, when)
+    except Exception:
+        log.debug("health: could not keep the daily value", exc_info=True)
+    return True
+
+
+# ------------------------------------------------- the JARVIS Health Shortcut
+# apple/make_shortcut.py writes these, as the notes of calendar events titled
+# "JARVIS Health", every time he opens Messages (2026-12-08). Plain lines:
+#
+#   JARVIS-HEALTH 2
+#   sent=2026-12-08T09:14:02
+#   part=core
+#   #heart_rate
+#   2026-12-08T08:00:00;71.4        one line per hourly/daily bucket, oldest first;
+#   2026-12-08T09:00:00;0           Fill Missing makes an empty bucket a 0
+#   #sleep
+#   2026-12-07T23:41:10;2026-12-08T00:12:40;Core     start;end;stage per sample
+#   end
+#
+# Written by a phone, read here, so it is parsed as untrusted text: size-capped,
+# every number range-checked by _store, unknown sections ignored.
+SHORTCUT_MARKER = "JARVIS-HEALTH"
+_DT_FORMATS = ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%b %d, %Y at %I:%M %p",
+               "%b %d, %Y at %I:%M:%S %p", "%B %d, %Y at %I:%M %p", "%m/%d/%y, %I:%M %p")
+_THOUSANDS = _re.compile(r"(?<=\d)[,  '](?=\d{3}\b)")
+_SECTION_METRIC = {"heart_rate": "heart_rate", "resting_heart_rate": "resting_heart_rate",
+                   "hrv": "hrv", "respiratory_rate": "respiratory_rate", "blood_oxygen": "blood_oxygen",
+                   "steps": "steps", "active_energy": "active_energy"}
+_DAILY = {"resting_heart_rate", "hrv", "respiratory_rate", "blood_oxygen"}
+_TODAY_TOTAL = {"steps", "active_energy"}
+SLEEP_GAP_S = 3 * 3600          # a gap this long ends one night's session
+SLEEP_RECENT_S = 20 * 3600      # a session that ended longer ago than this is not "last night"
+
+
+def _parse_dt(text: str):
+    import datetime as dt
+    t = (text or "").strip().replace(" ", " ").replace(" ", " ")
+    if not t:
+        return None
+    for fmt in _DT_FORMATS:
+        try:
+            return dt.datetime.strptime(t, fmt)
+        except ValueError:
+            continue
+    try:
+        return dt.datetime.fromisoformat(t)
+    except ValueError:
+        return None
+
+
+def _value(text: str) -> float | None:
+    """'71.4', '8,432', '0.97', '72 count/min', '7,5' (a decimal comma) -> float."""
+    t = _THOUSANDS.sub("", (text or "").strip())
+    try:
+        return _number(t)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_shortcut(notes: str) -> dict | None:
+    """{'sent': datetime, 'part': str, 'sections': {name: [[field, ...], ...]}}
+    or None when this is not a JARVIS Health note."""
+    if not isinstance(notes, str) or len(notes) > _max_bytes():
+        return None
+    text = notes.replace("\r\n", "\n").replace("\r", "\n")
+    if SHORTCUT_MARKER not in text[:200]:
+        return None
+    sent, part, sections, cur = None, "", {}, None
+    for raw in text.split("\n")[:4000]:
+        line = raw.strip()
+        if not line or line == "end" or line.startswith(SHORTCUT_MARKER):
+            continue
+        if line.startswith("sent="):
+            sent = _parse_dt(line[5:])
+        elif line.startswith("part="):
+            part = line[5:].strip()[:32]
+        elif line.startswith("#"):
+            cur = line[1:].strip().lower()[:40]
+            sections.setdefault(cur, [])
+        elif cur is not None:
+            sections[cur].append([f.strip() for f in line.split(";")][:4])
+    return {"sent": sent, "part": part, "sections": sections}
+
+
+def _buckets(rows: list) -> list:
+    """[(datetime, value)] from "<start>;<value>" rows, unreadable rows dropped."""
+    out = []
+    for row in rows:
+        if len(row) < 2:
+            continue
+        when, val = _parse_dt(row[0]), _value(row[1])
+        if when is not None and val is not None:
+            out.append((when, val))
+    return sorted(out, key=lambda x: x[0])
+
+
+def last_night(rows: list, now) -> tuple[float, object] | None:
+    """(hours asleep, when it ended) for the latest night, from raw sleep
+    samples, or None. Asleep = every stage but In Bed and Awake. Overlapping
+    samples (the watch and the phone both writing) are merged, never added."""
+    import datetime as dt
+    spans = []
+    for row in rows:
+        if len(row) < 3:
+            continue
+        a, b, stage = _parse_dt(row[0]), _parse_dt(row[1]), row[2].lower()
+        if a is None or b is None or b <= a or "bed" in stage or "awake" in stage:
+            continue
+        spans.append((a, min(b, now)))
+    if not spans:
+        return None
+    spans.sort()
+    merged = [list(spans[0])]
+    for a, b in spans[1:]:
+        if a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    # the latest session: walk back from the end while the gaps stay short
+    session = [merged[-1]]
+    for a, b in reversed(merged[:-1]):
+        if (session[0][0] - b).total_seconds() > SLEEP_GAP_S:
+            break
+        session.insert(0, [a, b])
+    ended = session[-1][1]
+    if (now - ended).total_seconds() > SLEEP_RECENT_S:
+        return None
+    hours = sum((b - a).total_seconds() for a, b in session) / 3600.0
+    return (round(hours, 2), ended) if hours >= 0.5 else None
+
+
+def readings_from(parsed: dict, now=None) -> list[tuple[str, float, float]]:
+    """[(metric, value, taken_at_epoch)] from one parsed note."""
+    import datetime as dt
+    now = now or dt.datetime.now()
+    sent = parsed.get("sent") or now
+    if sent > now + dt.timedelta(minutes=5):
+        sent = now
+    out = []
+    for name, rows in (parsed.get("sections") or {}).items():
+        if name == "sleep":
+            got = last_night(rows, sent)
+            if got:
+                out.append(("sleep_hours", got[0], got[1].timestamp()))
+            continue
+        metric = _SECTION_METRIC.get(name)
+        if not metric:
+            continue
+        buckets = [(w, v) for w, v in _buckets(rows) if w <= sent + dt.timedelta(minutes=1)]
+        if metric in _TODAY_TOTAL:
+            today = [v for w, v in buckets if w.date() == sent.date()]
+            if today:
+                out.append((metric, today[-1], sent.timestamp()))
+            continue
+        real = [(w, v) for w, v in buckets if v > 0]          # 0 = a filled, empty bucket
+        if not real:
+            continue
+        w, v = real[-1]
+        if metric in _DAILY:
+            # today's daily value is "as of now"; an earlier day's, its midday
+            taken = sent if w.date() == sent.date() else w + dt.timedelta(hours=12)
+        else:
+            # an hourly average belongs to the middle of its hour (never the future)
+            taken = min(w + dt.timedelta(minutes=30), sent)
+        out.append((metric, v, taken.timestamp()))
+    return out
+
+
+def ingest_shortcut(notes: str, source: str = "icloud") -> dict:
+    """One JARVIS Health note into the stores. Never raises."""
+    try:
+        parsed = parse_shortcut(notes)
+        if parsed is None:
+            return {"error": "not a JARVIS Health note", "stored": 0}
+        stored, readings = [], {}
+        for metric, value, taken in readings_from(parsed):
+            if _store(metric, value, taken, source=source):
+                stored.append(metric)
+                readings[metric] = _normalise(metric, value)
+        return {"stored": len(stored), "metrics": stored, "readings": readings,
+                "part": parsed.get("part", ""),
+                "sent": parsed["sent"].timestamp() if parsed.get("sent") else None}
+    except Exception as e:
+        log.exception("health shortcut ingest failed")
+        return {"error": f"that note could not be read: {e}", "stored": 0}
+
+
 def ingest_payload(raw: str, when: float | None = None) -> dict:
     """Store what is recognisable. Never raises — called from the poller.
 

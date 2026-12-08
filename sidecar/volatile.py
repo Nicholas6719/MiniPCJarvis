@@ -51,16 +51,22 @@ def _conn():
     return _db
 
 
-def put(key: str, value: dict, source: str = "") -> bool:
+def put(key: str, value: dict, source: str = "", ts: float | None = None) -> bool:
     """Store the newest reading for `key`. Never raises — this is called from the
-    Telegram poller, and a bad payload must not take the channel down."""
+    Telegram poller, and a bad payload must not take the channel down.
+
+    `ts` is WHEN THE READING WAS TAKEN, when that is known and differs from
+    now: a watch reading that reached JARVIS twenty minutes after the watch
+    took it is twenty minutes old, and its age is what every answer reports.
+    A reading never replaces a newer one for the same key."""
+    when = time.time() if ts is None else min(float(ts), time.time())
     try:
         db = _conn()
         db.execute(
             "INSERT INTO volatile_facts (key, value, ts, source) VALUES (?,?,?,?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value, ts=excluded.ts, "
-            "source=excluded.source",
-            (key, json.dumps(value), time.time(), source))
+            "source=excluded.source WHERE excluded.ts >= volatile_facts.ts",
+            (key, json.dumps(value), when, source))
         db.commit()                     # immediately; see the module docstring
         return True
     except Exception:

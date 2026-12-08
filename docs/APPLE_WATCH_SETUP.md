@@ -1,66 +1,83 @@
 # Getting your Apple Watch readings to JARVIS
 
-Two things, about ten minutes total. You only do this once.
+About five minutes of your time, once. The Shortcut is already built; nothing
+needs typing in by hand.
 
-## 1. Give JARVIS a fresh iCloud password (2 minutes)
+## The easy way: let Claude on your MacBook do it
 
-Apple has been turning JARVIS's iCloud sign-in away, so your calendar and Reminders
-haven't been reaching him either. This fixes both.
+Open Claude (the desktop app, Code tab) on the MacBook and give it this message:
 
-1. On any browser, go to **account.apple.com** and sign in.
-2. **Sign-In and Security** → **App-Specific Passwords** → **+**.
-3. Name it `JARVIS`. Apple shows a password like `abcd-efgh-ijkl-mnop`.
-4. In your Telegram chat with JARVIS, send:
-   `/icloud your-apple-id@example.com abcd-efgh-ijkl-mnop`
-   (your real Apple ID email and the password Apple just showed you).
-   JARVIS deletes that message from the chat as soon as he has stored it.
+> Fetch https://raw.githubusercontent.com/Nicholas6719/MiniPCJarvis/main/apple/MAC_SETUP_FOR_CLAUDE.md, read it, and walk me through it.
 
-Say **"run diagnostics"** afterwards. The iCloud line should no longer say Apple
-is refusing the sign-in.
+It signs and installs the Shortcut, opens Apple's password page for you, and then
+tells you the two things to do on your iPhone. The rest of this page says the
+same thing for doing it yourself.
 
-## 2. One daily Shortcut on your iPhone (8 minutes)
+## Doing it yourself
 
-The watch's readings go into a calendar event every morning. JARVIS reads it and
-never shows it as part of your day.
+**1. Install the Shortcut (Mac, 2 minutes).** In Terminal on the MacBook:
 
-**First, make the calendar:** Calendar app → **Calendars** → **Add Calendar** →
-name it exactly **JARVIS Health** (put it in iCloud, not "On My iPhone").
+```
+curl -fsSL https://raw.githubusercontent.com/Nicholas6719/MiniPCJarvis/main/apple/install_on_mac.sh -o /tmp/install_on_mac.sh && bash /tmp/install_on_mac.sh
+```
 
-**Then the automation:** Shortcuts app → **Automation** → **+** →
-**Time of Day** → **7:00 AM** (before the 7:30 morning brief, so it can use them), **Daily** → choose **Run Immediately** →
-**New Blank Automation**. Add these actions in order:
+Click **Add Shortcut** when Shortcuts opens. iCloud puts it on your iPhone within
+a minute.
 
-1. **Find Health Samples** → Type **Resting Heart Rate** → add filter
-   **Start Date is in the last 1 day** → Sort by **Start Date**, **Latest First** →
-   **Limit** on, **1**.
-2. **Find Health Samples** → same settings, Type **Heart Rate Variability**.
-3. **Find Health Samples** → same settings, Type **Respiratory Rate**.
-4. **Find Health Samples** → same settings, Type **Blood Oxygen Saturation**
-   (it may be called **Oxygen Saturation**).
-5. **Find Health Samples** → Type **Sleep Analysis**, filter **Start Date is in the
-   last 1 day**, add a second filter **Value is not In Bed**, a third
-   **Value is not Awake**. No limit.
-6. **Get Details of Health Samples** → **Duration** (from step 5's samples).
-7. **Calculate Statistics** → **Sum** (of step 6).
-8. **Text** — type this, and for each `[ ]` tap the variable from that step
-   (for steps 1–4, tap the variable once more and choose **Value**):
+**2. Give JARVIS a new iCloud app password (1 minute).** Go to
+**account.apple.com** → **Sign-In and Security** → **App-Specific Passwords** →
+**+**. Name it `JARVIS` and copy the code Apple shows. Paste it into your
+Telegram chat with JARVIS as its own message. He checks it, deletes your message
+and replies "Connected to iCloud". This also brings back your calendar and
+Reminders.
 
-   ```
-   {"type":"health","resting_heart_rate":[step 1],"hrv":[step 2],"respiratory_rate":[step 3],"blood_oxygen":[step 4],"sleep_hours":[step 7]}
-   ```
+**3. On your iPhone (2 minutes).**
+- Shortcuts app → tap **JARVIS Health** once. Allow everything it asks for
+  (Health: **Turn On All**, then **Allow**; Calendar and Files too).
+- Shortcuts app → **Automation** → **+** → **App** → **Messages** → **Is Opened**
+  → **Run Immediately**, with **Notify When Run** off → **Next** → **JARVIS Health**
+  → **Done**.
 
-9. **Add New Event** → Title `JARVIS Health`, Calendar **JARVIS Health**,
-   **Notes**: the **Text** from step 8. Turn **Show Compose Sheet** off.
+**4. Wait for the proof.** Within about five minutes JARVIS messages you on
+Telegram: **"Your watch is connected, sir"**, followed by your current readings.
+Around fifteen minutes later a second message lists your once-a-day readings and
+names any that didn't come through.
 
-Tap **Done**. To test it straight away, open the automation and tap the play button.
-Within 15 minutes, ask JARVIS **"what does my watch say"**.
+## How it works
+
+- Every time you open Messages, the Shortcut sends JARVIS your latest heart rate,
+  resting heart rate, steps and active calories. If you open Messages every few
+  minutes, he's never more than a few minutes behind.
+- Once a day, on the first Messages open after 5 AM, it also sends heart rate
+  variability, last night's sleep, breathing rate and blood oxygen.
+- iPhones don't allow anything to read Health data while the phone is locked,
+  which is why it runs when you open an app instead of on a timer. While the phone
+  sits locked, JARVIS keeps the last readings he has.
+- The readings travel as hidden calendar events dated ten years in the past, so
+  they never show in your calendar, widgets or watch. JARVIS deletes each one as
+  soon as he's read it.
 
 ## What JARVIS does with it
 
-- **"How am I doing physically"** compares today with your own last 30 days.
-  He needs a week of readings before he knows your normal.
-- When something is clearly off — a short night, a resting heart rate well above
-  your usual, a low heart rate variability, a raised breathing rate, low blood
-  oxygen, or several nights up past 1 AM — the morning brief says what he noticed
-  and asks what's going on. On a normal day he says nothing about it.
+- **"How am I doing physically"** and **"what does my watch say"** compare now
+  with your own last 30 days. He needs a week of readings before he knows your
+  normal.
+- When something is clearly off, he says what he noticed in the morning brief, or
+  later that morning if the readings arrive after the brief. That covers a short
+  night, a resting heart rate well above your usual, low heart rate variability, a
+  raised breathing rate, low blood oxygen, or several nights up past 1 AM. On a
+  normal day he says nothing about it.
 - He never diagnoses anything. The readings stay on your PC.
+
+## If something doesn't come through
+
+- **No "connected" message:** check that JARVIS replied "Connected to iCloud". On
+  the iPhone, **Settings → Apps → Calendar → Default Calendar** must be an iCloud
+  calendar. Then open Messages again.
+- **One reading missing for days:** tell Claude on the PC which one. It's a
+  one-line change to the Shortcut.
+- **Sleep missing:** you didn't wear the watch overnight. Nothing to fix.
+
+Sources: Apple's Shortcuts User Guide (personal automations; "Run Immediately"),
+Apple's HealthKit documentation (Health data is protected while the device is
+locked), and `man shortcuts` on macOS (`shortcuts sign`).

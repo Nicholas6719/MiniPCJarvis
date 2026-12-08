@@ -1,0 +1,5 @@
+# The Mac downloads these exact bytes, and test_health_feed compares the
+# .shortcut byte for byte with the generator: no line-ending conversion, ever.
+*.shortcut -text
+*.sh text eol=lf
+*.py text eol=lf

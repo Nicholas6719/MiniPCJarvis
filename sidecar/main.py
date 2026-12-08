@@ -212,6 +212,7 @@ async def lifespan(app: FastAPI):
     spawn(shortlist.build(registry))   # embed tool descriptions once
     import icloud
     spawn(icloud.sync_loop())          # his calendar and Reminders, every quarter hour
+    spawn(icloud.health_loop())        # his watch, via the JARVIS Health Shortcut, every five minutes
     import day_memory
     spawn(day_memory.loop())           # three sentences on the day so far, for the turn note
     import awareness as _aw
