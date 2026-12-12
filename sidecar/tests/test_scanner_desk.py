@@ -2252,9 +2252,20 @@ async def _run(SD, R, S, ConsoleClient, console, geo, config, ALERT, URGENT, vol
                           details=["everyone out"], tier=ALERT)
         fresh_desk._pushed[vid] = dict(fresh_desk._snapshot(dict(danger_inc, details=[])), ts=0, n=0)
         await fresh_desk._push_update(danger_inc)
-        check("an update on a call that is itself danger SOUNDS",
+        check("audit 2026-12-11: an update on a call whose own message was SILENT (an ALERT) is silent too "
+              "- Canton sent quietly, then sounded four updates",
+              vsent[-1]["key"] == f"scanner-fyi:{vid}:u1" and "Everyone out" in vsent[-1]["written"]
+              and not NP.audible(ALERT, NP.kind_of(vsent[-1]["subject"], vsent[-1]["key"])), vsent[-1])
+        urgent_inc = dict(danger_inc, tier=URGENT)
+        fresh_desk._pushed[vid] = dict(fresh_desk._snapshot(dict(urgent_inc, details=[])), ts=0, n=0)
+        await fresh_desk._push_update(urgent_inc)
+        check("an update on an URGENT call SOUNDS",
               vsent[-1]["key"] == f"scanner-local:{vid}:u1" and "Everyone out" in vsent[-1]["written"]
               and NP.audible(ALERT, NP.kind_of(vsent[-1]["subject"], vsent[-1]["key"])), vsent[-1])
+        fresh_desk._pushed[vid] = dict(fresh_desk._snapshot(dict(urgent_inc, details=[])), ts=0, n=SD.LOUD_UPDATES)
+        await fresh_desk._push_update(urgent_inc)
+        check("...but only its first two updates: the rest arrive quietly",
+              vsent[-1]["key"] == f"scanner-fyi:{vid}:u{SD.LOUD_UPDATES + 1}", vsent[-1])
         fresh_desk._pushed[vid] = dict(fresh_desk._snapshot(dict(danger_inc, details=[])), ts=0, n=SD.UPDATE_MAX)
         n_v = len(vsent)
         await fresh_desk._push_update(danger_inc)

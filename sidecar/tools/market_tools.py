@@ -87,8 +87,34 @@ async def _rate_limit() -> None:
 # every single call — 560 of them in the real log, four per analyst question,
 # each a warning with the API key in the URL — and it was asked again the next
 # time regardless. A 403 is not a hiccup; it is "not on your plan", and it is
-# remembered for the life of the process.
+# remembered - and, since the audit of 2026-12-11, across restarts too: the
+# 403 was being learned afresh after every one. A week, then asked again, in
+# case the plan changed.
 _forbidden: set[str] = set()
+_FORBIDDEN_KEY = "finnhub:forbidden"
+_forbidden_loaded = False
+
+
+def _load_forbidden() -> None:
+    global _forbidden_loaded
+    if _forbidden_loaded:
+        return
+    _forbidden_loaded = True
+    try:
+        import volatile
+        got = volatile.fresh(_FORBIDDEN_KEY, 7 * 24 * 60)
+        _forbidden.update(str(p) for p in ((got or {}).get("value") or {}).get("paths") or [])
+    except Exception:
+        log.debug("could not read the remembered Finnhub plan limits", exc_info=True)
+
+
+def _remember_forbidden(path: str) -> None:
+    _forbidden.add(path)
+    try:
+        import volatile
+        volatile.put(_FORBIDDEN_KEY, {"paths": sorted(_forbidden)}, source="finnhub")
+    except Exception:
+        log.debug("could not remember the Finnhub plan limit", exc_info=True)
 _TOKEN = re.compile(r"token=[A-Za-z0-9]+")
 
 
@@ -101,6 +127,7 @@ async def _get(path: str, **params) -> dict | list | None:
     key = secrets.get("finnhub_api_key")
     if not key:
         return None
+    _load_forbidden()
     if path in _forbidden:
         return {"_error": "that data is not included in the Finnhub plan"}
     # Finnhub throws 503s in bursts - 245 of them on 2026-08-31, which is what
@@ -123,7 +150,7 @@ async def _get(path: str, **params) -> dict | list | None:
                 if r.status_code == 401:
                     return {"_error": "Finnhub rejected the API key — it may need replacing in Settings."}
                 if r.status_code == 403:
-                    _forbidden.add(path)
+                    _remember_forbidden(path)
                     log.info("finnhub %s is not on this plan (403); not asking again", path)
                     return {"_error": "that data is not included in the Finnhub plan"}
                 if r.status_code in (500, 502, 503, 504):
@@ -146,7 +173,9 @@ async def _get(path: str, **params) -> dict | list | None:
             # one just moves the outage from "missing data" to "no answer".
             # His API key is in the URL httpx puts in the message. Twelve
             # hundred lines of the real log carried it in the clear.
-            log.warning("finnhub %s failed: %s", path, _redact(e))
+            # the TYPE too: a timeout's message is empty, and 24 failures of
+            # /stock/recommendation (2026-12-03..11) logged nothing but "failed: "
+            log.warning("finnhub %s failed: %s %s", path, type(e).__name__, _redact(e))
             return {"_error": f"the market data service didn't answer ({type(e).__name__})"}
     log.warning("finnhub %s failed after 3 tries: %s", path, _redact(last))
     return {"_error": f"the market data service didn't answer ({last})"}
@@ -168,8 +197,7 @@ _NAMES: dict[str, tuple[str, str]] = {}
 # The household names that are private, as of this writing; if one of them
 # lists, the news watch will say so and the row comes out.
 PRIVATE = {
-    "openai": "OpenAI", "open ai": "OpenAI", "chatgpt": "OpenAI", "anthropic": "Anthropic",
-    "claude": "Anthropic", "spacex": "SpaceX", "space x": "SpaceX", "starlink": "SpaceX",
+    "openai": "OpenAI", "open ai": "OpenAI", "chatgpt": "OpenAI",
     "xai": "xAI", "x ai": "xAI", "stripe": "Stripe", "databricks": "Databricks",
     "canva": "Canva", "epic games": "Epic Games", "epic": "Epic Games", "valve": "Valve",
     "steam": "Valve", "bytedance": "ByteDance", "tiktok": "ByteDance", "discord": "Discord",
@@ -183,10 +211,24 @@ PRIVATE = {
     "koch industries": "Koch Industries", "deloitte": "Deloitte", "pwc": "PwC", "ey": "EY",
     "kpmg": "KPMG", "mckinsey": "McKinsey", "bain": "Bain", "hugging face": "Hugging Face",
     "huggingface": "Hugging Face", "midjourney": "Midjourney", "runway": "Runway",
-    "scale ai": "Scale AI", "cerebras": "Cerebras", "groq": "Groq", "notion": "Notion",
+    "scale ai": "Scale AI", "groq": "Groq", "notion": "Notion",
     "figma": "", "reddit": "", "klarna": "",     # listed since: never say these are private
 }
 PRIVATE = {k: v for k, v in PRIVATE.items() if v}
+
+# LISTED SINCE THE LIST WAS WRITTEN. The audit of 2026-12-11 found JARVIS would
+# still tell him SpaceX, Anthropic and Cerebras had "no stock to buy" months
+# after each began trading - the news watch never took the rows out. Checked
+# against stockanalysis.com/ipos/2026 and StockTitan's 2026 IPO list.
+LISTED_SINCE = {
+    "spacex": ("SPCX", "SpaceX"), "space x": ("SPCX", "SpaceX"), "starlink": ("SPCX", "SpaceX"),
+    "anthropic": ("ANT", "Anthropic"), "claude": ("ANT", "Anthropic"),
+    "cerebras": ("CBRS", "Cerebras Systems"),
+}
+# The day PRIVATE was last checked against the IPO calendars. Past six months a
+# "not traded" answer is said as of that month, never as a present-tense fact.
+PRIVATE_CHECKED = dt.date(2026, 12, 11)
+PRIVATE_FRESH_DAYS = 183
 
 
 def private_company(name: str) -> str | None:
@@ -197,7 +239,11 @@ def private_company(name: str) -> str | None:
     return PRIVATE.get(q)
 
 
-def not_listed_line(pretty: str) -> str:
+def not_listed_line(pretty: str, today: dt.date | None = None) -> str:
+    today = today or dt.date.today()
+    if (today - PRIVATE_CHECKED).days > PRIVATE_FRESH_DAYS:
+        return (f"As of {PRIVATE_CHECKED:%B %Y}, {pretty} wasn't publicly traded, sir. "
+                "That may have changed since; I'd check the news to be sure.")
     return f"{pretty} isn't publicly traded, sir - there's no stock to buy or quote. If that changes, the news will say so."
 
 
@@ -235,6 +281,9 @@ def _seed_known_names() -> None:
         entry = (ticker, label)
         _NAMES.setdefault(word, entry)
         _NAMES.setdefault(ticker.lower(), entry)
+    for word, entry in LISTED_SINCE.items():
+        _NAMES.setdefault(word, entry)
+        _NAMES.setdefault(entry[0].lower(), entry)
 
 
 async def _resolve_symbol(name: str) -> tuple[str, str] | None:

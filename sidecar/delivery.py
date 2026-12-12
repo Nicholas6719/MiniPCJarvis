@@ -147,6 +147,13 @@ class Delivery:
         # so it can never spend the room his reminders need
         self._quiet_sent: list[float] = []
         self._quiet_capped_at = 0.0
+        # ...and EMERGENCY MODE's local calls, which have their own again. On
+        # 2026-12-11 busy-spell counts, recordings and updates filled the quiet
+        # feed's twelve, and the call naming the fire's address (8 Mellon St,
+        # his own town) was refused for want of room. The quiet feed can never
+        # again spend what a real local call needs.
+        self._local_sent: list[float] = []
+        self._local_capped_at = 0.0
         # a test mute (/debug/silence): until then, nothing short of URGENT
         # is spoken OR sent - see _deliver
         self.mute_until: float = 0.0
@@ -270,6 +277,8 @@ class Delivery:
 
     def _bucket(self, kind: str) -> list[float]:
         import notify_policy
+        if kind == "scanner_local":
+            return self._local_sent
         return self._quiet_sent if kind in notify_policy.OWN_CEILING else self._sent
 
     def has_budget(self, tier: str = ALERT, kind: str = "") -> bool:
@@ -281,6 +290,18 @@ class Delivery:
 
     def _over_budget(self, tier: str, kind: str = "") -> bool:
         import notify_policy
+        if kind == "scanner_local":
+            now = time.time()
+            self._local_sent = [t for t in self._local_sent if now - t < 3600.0]
+            cap = int(config.get("proactive", "max_local_per_hour",
+                                 default=notify_policy.DEFAULT_LOCAL_PER_HOUR))
+            if len(self._local_sent) < cap:
+                return False
+            if now - self._local_capped_at > 3600.0:
+                self._local_capped_at = now
+                log.warning("emergency-mode budget spent: %d local calls in the last hour (cap %d) - "
+                            "holding the rest until there is room", len(self._local_sent), cap)
+            return True
         if kind in notify_policy.OWN_CEILING:
             now = time.time()
             self._quiet_sent = [t for t in self._quiet_sent if now - t < 3600.0]
@@ -538,6 +559,11 @@ class Delivery:
         # is not charged against the budget; anything that actually reaches him
         # is. Checked before we decide speech vs phone, so neither route leaks.
         if tier != NOTABLE and self._over_budget(tier, kind):
+            # NOT said, so not "said recently". The claim taken just above used
+            # to stand, and a scanner call the ceiling held was then refused as
+            # a repeat for 45 minutes after room came back (2026-12-11: the
+            # 8 Mellon St fire, and 48 "said recently" rows in 17 minutes).
+            self._last.pop(self._key_for(key, text), None)
             await bus.emit("proactive_held", text=text, tier=tier, subject=subject)
             return {"delivered": "nothing", "why": "hourly message budget spent",
                     "tier": tier}
@@ -547,6 +573,7 @@ class Delivery:
         # muted, everything short of an emergency is held; an URGENT alert is
         # the one thing a test must never be able to swallow.
         if tier != URGENT and time.time() < self.mute_until:
+            self._last.pop(self._key_for(key, text), None)      # held, not said
             await bus.emit("proactive_held", text=text, tier=tier, subject=subject)
             return {"delivered": "nothing", "why": "muted for a test", "tier": tier}
         # FOCUS MODE (E.V., 2026-12-07). He asked not to be interrupted: held

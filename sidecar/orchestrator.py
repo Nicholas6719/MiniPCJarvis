@@ -1334,6 +1334,9 @@ class Orchestrator:
         degrade (logged + announced), never wedge the boot."""
         async def _wake_warm():
             await asyncio.to_thread(wake.warmup)
+            # the barge-in listener is its own model: unwarmed, the FIRST
+            # "Jarvis, stop" of a run paid the model load while he talked on
+            await asyncio.to_thread(barge.warmup)
         async def _turn_warm():
             from audio import turn_model
             await asyncio.to_thread(turn_model.warmup)

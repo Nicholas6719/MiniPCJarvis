@@ -134,6 +134,13 @@ REMARK = re.compile(
     r"|(?:thanks?|thank you)(?![^?]*\b(?:now|then|and|but|can|could|would|will|please|open|what|how|when|"
     r"where|why|who|tell|show|find|set|play|send)\b)[^?]{0,40})[.!\s]*")
 
+# A message that starts the way a question does, question mark or not: he
+# types "Where is it" and "Get me a location", never with the "?".
+_QUESTIONISH = re.compile(
+    r"^\s*(?:(?:and|so|ok|okay|jarvis|hey)[,.!]?\s+)*(?:where|what|who|whose|which|when|why|how|is|are|was|were"
+    r"|any|anyone|anybody|can|could|did|do|does|has|have|will|would|should|get me|give me|tell me|send me)\b",
+    re.I)
+
 
 class TelegramBridge:
     def __init__(self) -> None:
@@ -216,13 +223,25 @@ class TelegramBridge:
         try:
             r = await self._client.post(f"{API}/bot{token}/{method}",
                                         json=params, timeout=http_timeout)
+            if r.status_code in (500, 502, 503, 504):
+                # Telegram's own gateway coughing - every night near 20:11 it
+                # answered with an HTML "Bad Gateway" page, and r.json() on it
+                # wrote a forty-line traceback into his log. It is weather, not
+                # a bug: one line, and the next poll tries again.
+                log.info("telegram %s: HTTP %s from Telegram, will retry", method, r.status_code)
+                return None
             data = r.json()
             if not data.get("ok"):
                 log.warning("telegram %s: %s", method, data.get("description"))
                 return None
             return data.get("result")
-        except Exception:
-            log.warning("telegram %s failed", method, exc_info=True)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
+            log.info("telegram %s: %s, will retry", method, type(e).__name__)
+            return None
+        except Exception as e:
+            # the type and a redacted message: the URL carries the bot token
+            log.warning("telegram %s failed: %s %s", method, type(e).__name__,
+                        str(e).replace(token, "<token>")[:200])
             return None
 
     # iCloud setup in progress: {'email': str | None, 'since': ts}; None when not.
@@ -741,18 +760,39 @@ class TelegramBridge:
         scanner desk: what is going on now, fact-checked. True when it was
         his, answered or not; False sends it on as a turn."""
         try:
-            from scanner_desk import FOLLOWUP_RE, desk
+            from scanner_desk import ASK_WINDOW_S, FOLLOW_RE, FOLLOWUP_RE, SCANNER_ASK_RE, desk
             reply = int((msg.get("reply_to_message") or {}).get("message_id") or 0)
-            asked = bool(FOLLOWUP_RE.match(text or "")) or (bool(reply) and (text or "").rstrip().endswith("?"))
-            if not asked:
+            t = (text or "").strip()
+            short = len(t.split()) <= 14
+            generic = bool(FOLLOWUP_RE.match(t))
+            # where / how bad / is it over, and "let me know when it's out":
+            # his own words during the 2026-12-11 fire, none of which counted
+            specific = short and bool(SCANNER_ASK_RE.match(t))
+            follow = short and bool(FOLLOW_RE.search(t))
+            # A REPLY to a call's message that asks something is about that
+            # call - and he types without question marks, so a question is also
+            # one that STARTS like one. A remark replied to it ("that's near my
+            # friend's house") is still a remark.
+            asks = t.endswith("?") or bool(_QUESTIONISH.match(t))
+            if not (generic or specific or follow or (reply and asks)):
                 return False
             inc = desk.call_for_followup(reply, self.last_sent_id)
+            if not inc and not reply and (specific or follow):
+                # the last thing sent may be an answer or an update rather than
+                # the call's own message: a question only a scanner call answers
+                # goes to the call he was told about most recently
+                inc = desk.latest_told(ASK_WINDOW_S)
             if not inc:
                 return False
         except Exception:
             log.exception("telegram: could not look for the scanner call behind %r", (text or "")[:40])
             return False
-        log.info("telegram: %r is about scanner call #%s", text[:40], inc["id"])
+        log.info("telegram: %r is about scanner call #%s%s", text[:40], inc["id"], " (follow)" if follow else "")
+        if follow:
+            said = desk.follow(int(inc["id"]))
+            if await self._send(said):
+                desk.note_more(int(inc["id"]), self.last_sent_id)
+            return True
         chat = config.get("remote", "telegram_chat_id")
 
         async def typing() -> None:

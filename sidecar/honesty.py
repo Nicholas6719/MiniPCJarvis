@@ -32,17 +32,30 @@ WORKING = re.compile(
     r"\b(?:then|next|after that),? I(?:'|’)?ll (?:check|scan|review|go through|look|examine|analy[sz]e|run)\b|"
     + _I_WILL + r"(?:work on (?:it|that|this)|look into (?:it|that|this)|investigate|dig into)\b", re.I)
 
+# ...nor claim it DID what nothing did. 2026-11-24, his missed Amber Alert in
+# Wayland: "I pulled the latest breaking-news feed at 10:34 PM, which listed
+# the Wayland Amber Alert" - no tool had run that day. A source he could trust
+# was invented to explain a failure.
+CLAIMED = re.compile(
+    r"\bI(?:(?:'|’)ve| have)?\s+(?:just\s+|already\s+|also\s+)?"
+    r"(?:pulled|checked|looked (?:up|at|into|through)|looked (?:it|that|this|them) up|searched|scanned|verified|double[- ]checked|fetched"
+    r"|queried|went through|consulted|ran (?:a |the )?(?:check|search|scan|diagnostics?|test))\b", re.I)
+
 CANT_WATCH = ("I can't keep watch on that by myself, sir - ask me again whenever you like, "
               "or tell me to set a reminder.")
 CANT_WORK = "That's more than I can do on my own, sir - I can't carry out work in the background."
+CANT_CLAIM = ("I didn't look anything up for that just now, sir - that's only what I already had. "
+              "Ask me to check and I will.")
 
 
 def unbacked_promise(sentence: str) -> str | None:
     """The honest line to say instead of this sentence, or None if it promises
-    nothing. Only for a turn in which no tool has run."""
+    or claims nothing. Only for a turn in which no tool has run."""
     s = sentence or ""
     if WATCHING.search(s):
         return CANT_WATCH
     if WORKING.search(s):
         return CANT_WORK
+    if CLAIMED.search(s):
+        return CANT_CLAIM
     return None

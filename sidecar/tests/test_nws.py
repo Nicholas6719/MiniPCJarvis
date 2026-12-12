@@ -59,6 +59,14 @@ def main() -> int:
           "A severe thunderstorm was located near Framingham" in plain, plain)
     check("the key is the alert's own id", nws.key_of(alert("X")) == "nws:urn:oid:2.49.0.1.840.0.abc")
 
+    print("\n-- his zone, not the first one listed (audit 2026-12-11) --")
+    wide = alert("Special Weather Statement", "Moderate", "Expected")
+    wide["properties"]["areaDesc"] = "Western Franklin; Eastern Hampshire; Southeast Middlesex"
+    wide["properties"]["geocode"] = {"UGC": ["MAZ002", "MAZ010", "MAZ013"]}
+    check("a statement for half the state names HIS zone",
+          "for Southeast Middlesex" in nws.spoken(wide, ("MAZ013", "MAC017")), nws.spoken(wide, ("MAZ013",)))
+    check("...and without his zone it still names a Massachusetts one", "for Western Franklin" in nws.spoken(wide))
+
     print("\n-- the sweep --")
     import asyncio
 
@@ -73,6 +81,7 @@ def main() -> int:
     async def home():
         return (42.28, -71.42, "Framingham")
     W._home_location = home
+    nws._HOME_ZONES["42.280,-71.420"] = ("MAZ013", "MAC017")     # no network in a gate
     try:
         got = asyncio.run(nws.scan(seen={"nws:b"}))
         check("the warning is reported, the seen statement and the test are not",

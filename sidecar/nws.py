@@ -91,7 +91,7 @@ def _instruction(p: dict) -> str:
     return (m.group(1) if m else text[:160]).strip()
 
 
-def spoken(alert: dict) -> str:
+def spoken(alert: dict, home: tuple[str, ...] = ()) -> str:
     """'The Weather Service has a Tornado Warning for Southeast Middlesex until
     4:15 PM. Take shelter now in a basement or an interior room.'"""
     p = alert.get("properties") if "properties" in alert else alert
@@ -102,12 +102,19 @@ def spoken(alert: dict) -> str:
     # 10-29 brief carried "a Special Weather Statement for Hartford". The
     # zone codes (UGC) run in the same order as the names, so the first
     # Massachusetts zone is the one to name.
+    #
+    # And the first Massachusetts zone is not HIS zone: a statement for half
+    # the state was read to him as "for Western Franklin" (audit 2026-12-11),
+    # two counties away. When his own zone codes are known (`home`, from the
+    # Weather Service's own lookup of his point), the area named is his.
     ugc = list(((p.get("geocode") or {}).get("UGC")) or [])
     if len(ugc) == len(areas):
-        for name, code in zip(areas, ugc):
-            if str(code).upper().startswith(("MAZ", "MAC")):
-                area = name
-                break
+        mine = {str(h).upper() for h in home if h}
+        pick = next((n for n, c in zip(areas, ugc) if str(c).upper() in mine), None)
+        if pick is None:
+            pick = next((n for n, c in zip(areas, ugc) if str(c).upper().startswith(("MAZ", "MAC"))), None)
+        if pick:
+            area = pick
     where = f" for {area}" if area else " for your area"
     line = f"The Weather Service has a {event}{where}{_until(p)}."
     inst = _instruction(p)
@@ -130,6 +137,30 @@ async def active(lat: float, lon: float) -> list[dict]:
         return list((r.json() or {}).get("features") or [])
 
 
+_HOME_ZONES: dict[str, tuple[str, ...]] = {}
+
+
+async def home_zones(lat: float, lon: float) -> tuple[str, ...]:
+    """His own forecast zone and county codes ("MAZ013", "MAC017"), asked of
+    the Weather Service once per point and kept for the run."""
+    key = f"{lat:.3f},{lon:.3f}"
+    if key in _HOME_ZONES:
+        return _HOME_ZONES[key]
+    got: tuple[str, ...] = ()
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=10, headers=UA) as c:
+            r = await c.get(f"https://api.weather.gov/points/{lat:.4f},{lon:.4f}")
+            r.raise_for_status()
+            pr = (r.json() or {}).get("properties") or {}
+            got = tuple(str(pr.get(k) or "").rstrip("/").rsplit("/", 1)[-1].upper()
+                        for k in ("forecastZone", "county", "fireWeatherZone") if pr.get(k))
+            _HOME_ZONES[key] = got
+    except Exception as e:
+        log.info("weather service zone lookup failed: %s %s", type(e).__name__, e)
+    return got
+
+
 async def scan(seen: set[str] | None = None) -> list[tuple[str, str, str]]:
     """(text, tier, key) for every alert at home worth saying, newest first."""
     try:
@@ -146,6 +177,7 @@ async def scan(seen: set[str] | None = None) -> list[tuple[str, str, str]]:
     except Exception as e:
         log.info("weather service unreachable: %s", e)
         return []
+    zones = await home_zones(lat, lon) if feats else ()
     out: list[tuple[str, str, str]] = []
     for f in feats:
         tier, _why = classify(f)
@@ -154,5 +186,5 @@ async def scan(seen: set[str] | None = None) -> list[tuple[str, str, str]]:
         key = key_of(f)
         if seen is not None and key in seen:
             continue
-        out.append((spoken(f), tier, key))
+        out.append((spoken(f, zones), tier, key))
     return out

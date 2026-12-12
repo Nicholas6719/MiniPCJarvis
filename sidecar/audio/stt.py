@@ -22,10 +22,32 @@ _GLUE_CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")        # "OpenYoutube" -> "Open
 _GLUE_DIGIT = re.compile(r"(?<=[a-z])(?=[$\d])")         # "under$1,500" -> "under $1,500"
 
 
+# "Is Nvidia a buy?" came back "is Nvidia a bye" (2026-09-03; open until the
+# audit of 2026-12-11). The recogniser has no finance vocabulary, and "buy" and
+# "bye" sound the same. Only phrasings where "bye" cannot be meant are put
+# right: "a (good/strong) bye", "bye or sell", "should I bye", "bye the dip",
+# "bye more/some/shares". "a bye week" stays a bye week; "good bye" and "bye
+# for now" stay goodbyes.
+_BUY = [
+    (re.compile(r"\b(an?)( (?:good|strong|solid|great))? bye\b(?!\s+(?:week|round|in\b))", re.I),
+     lambda m: f"{m.group(1)}{m.group(2) or ''} buy"),
+    (re.compile(r"\bbye(?=,? or (?:a )?sell\b)", re.I), lambda m: "buy"),
+    (re.compile(r"\b(should|would|could|can|do|did|to) (I |we |you )?bye\b", re.I),
+     lambda m: f"{m.group(1)} {m.group(2) or ''}buy"),
+    (re.compile(r"\bbye (?=(?:the dip|more|some|shares|stock|in at)\b)", re.I), lambda m: "buy "),
+]
+
+
+def _finance_words(text: str) -> str:
+    for pat, fix in _BUY:
+        text = pat.sub(fix, text)
+    return text
+
+
 def _tidy(text: str) -> str:
     text = _GLUE_CAMEL.sub(" ", text)
     text = _GLUE_DIGIT.sub(" ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return _finance_words(re.sub(r"\s+", " ", text).strip())
 
 
 class STT:
@@ -102,7 +124,7 @@ class STT:
             return _tidy(model.recognize(audio.astype(np.float32), sample_rate=16000) or "")
         segments, _info = model.transcribe(audio, language="en", beam_size=1,
                                            condition_on_previous_text=False, vad_filter=False)
-        return " ".join(s.text.strip() for s in segments).strip()
+        return _finance_words(" ".join(s.text.strip() for s in segments).strip())
 
     async def transcribe(self, audio: np.ndarray) -> str:
         """audio: 16 kHz mono float32 in [-1, 1]."""

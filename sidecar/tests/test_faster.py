@@ -15,6 +15,7 @@ What his real numbers said and what changed:
 Run: python tests/test_faster.py
 """
 import asyncio
+import datetime as dt
 import os
 import sys
 import tempfile
@@ -52,17 +53,35 @@ def main() -> int:
     print("\n-- companies with no ticker --")
     check("openai is private", M.private_company("openai") == "OpenAI")
     check("'the OpenAI stock' too", M.private_company("the OpenAI stock") == "OpenAI")
-    check("spacex's shares", M.private_company("SpaceX's") == "SpaceX")
+    check("stripe's shares", M.private_company("Stripe's") == "Stripe")
     check("apple is not", M.private_company("apple") is None)
     check("reddit / figma / klarna are listed now: never called private",
           all(M.private_company(x) is None for x in ("reddit", "figma", "klarna")))
+    # 2026 listings (audit 2026-12-11): JARVIS was still calling all three private
+    check("spacex / anthropic / cerebras listed in 2026: never called private",
+          all(M.private_company(x) is None for x in
+              ("spacex", "SpaceX's", "space x", "starlink", "anthropic", "claude", "cerebras")))
+    M._NAMES.clear()
+    for word, want in (("spacex", "SPCX"), ("starlink", "SPCX"), ("anthropic", "ANT"),
+                       ("cerebras", "CBRS"), ("spcx", "SPCX")):
+        got = asyncio.run(M._resolve_symbol(word))
+        check(f"'{word}' resolves to {want} without the network", got and got[0] == want, got)
+    stale = M.not_listed_line("OpenAI", today=M.PRIVATE_CHECKED + dt.timedelta(days=200))
+    check("a list unchecked for six months speaks in the past, never as today's fact",
+          stale.startswith("As of December 2026, OpenAI wasn't publicly traded") and "isn't" not in stale, stale)
+    check("...and a fresh one plainly",
+          "isn't publicly traded" in M.not_listed_line("OpenAI", today=M.PRIVATE_CHECKED))
     res = asyncio.run(M.get_stock_quote("OpenAI"))
     check("the quote tool says so without a network call",
           res.get("private") and "isn't publicly traded" in res.get("error", ""), res)
     s = K.slots_private_stock("has openai stock been released")
     check("'has openai stock been released' -> OpenAI", s == {"name": "OpenAI"}, s)
-    check("'is spacex publicly traded'", K.slots_private_stock("is spacex publicly traded") == {"name": "SpaceX"})
-    check("'what's the ticker for anthropic'", K.slots_private_stock("what's the ticker for anthropic") == {"name": "Anthropic"})
+    check("'is stripe publicly traded'", K.slots_private_stock("is stripe publicly traded") == {"name": "Stripe"})
+    check("'what's the ticker for databricks'", K.slots_private_stock("what's the ticker for databricks") == {"name": "Databricks"})
+    check("'is spacex publicly traded' is NOT answered 'private' any more",
+          K.slots_private_stock("is spacex publicly traded") is None)
+    check("'what's the ticker for anthropic' goes to the quote, not 'no stock'",
+          K.slots_private_stock("what's the ticker for anthropic") is None)
     check("a listed company falls through", K.slots_private_stock("is apple publicly traded") is None)
     check("no stock context falls through", K.slots_private_stock("tell me about openai") is None)
     check("'mars' the planet is not the candy company",

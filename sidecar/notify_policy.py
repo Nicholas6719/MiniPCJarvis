@@ -49,6 +49,11 @@ HIS_OWN = frozenset({"reminder", "nudge", "watch", "scanner_local"})
 # (delivery._over_budget; review of 2026-11-07)
 OWN_CEILING = frozenset({"scanner_fyi", "scanner_local"})
 DEFAULT_QUIET_PER_HOUR = 12
+# ...and emergency mode's local calls have one of their own, separate from the
+# quiet feed's: recordings, busy-spell counts and quiet calls can never spend
+# the room a call in his own town needs (2026-12-11, the 8 Mellon St fire).
+# Still a ceiling: a stuck loop must not become a night of sounding messages.
+DEFAULT_LOCAL_PER_HOUR = 12
 # kinds never SPOKEN inside his quiet hours, even with him at the PC: the
 # scanner's night calls go to his phone silently (his answer, 2026-11-07:
 # "send silently plus in morning summary")

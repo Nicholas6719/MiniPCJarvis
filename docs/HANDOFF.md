@@ -6114,3 +6114,56 @@ Rate, Resting Heart Rate, Steps, Active Calories, Sleep.
 Gate: `tests/test_health_feed.py` (in build_sidecar.cmd after test_ev_more).
 His part still pending: new app password pasted into Telegram, the Mac brief,
 one hand run on the iPhone and the Messages automation.
+
+### 2026-12-11 - the audit: the Mellon Street fire, and everything around it
+
+He asked for an audit of everything: code, logs, our conversations, the scanner.
+Four read-only audits (logs, conversations, scanner, history) were run on a real-session
+snapshot (`.agent/scripts/grab_all.cmd` -> `.agent/logs/audit_snap/`), then fixed.
+
+The one real fire in his town that week (17:27, 8 Mellon St, Framingham) failed in
+seven ways at once. Fixes, all gated by the new `tests/test_scanner_audit.py`:
+- RULES (replayed against all 33,505 transcripts since 11-11: 13 changes, all right):
+  "report of a (possible) fire" and Parakeet's "Reporter Fire" are a structure fire
+  (an alarm/hydrant/etc. lookahead keeps "reported fire alarm" out; the old bare
+  "reported fire" alternative had no lookahead and was removed); "extension into the
+  attic" is a working fire; "somebody/he/she with/holding a knife" is an armed person;
+  a one-unit "stand down" no longer ends a call (only all-units forms); a chemical or
+  burning SMELL is the new `odor` kind (severity 3), not hazmat; "556 Boston Close Road"
+  is Boston Post Road, and a house number before "close road" is an address, not a closure.
+- DELIVERY: a message held by the hourly ceiling or a test mute is no longer recorded
+  as "said recently"; emergency-mode local calls have their own ceiling
+  (`proactive.max_local_per_hour`, default 12) instead of sharing the quiet feed's.
+- DESK: a call refused by the ceiling is held as `cap:<tier>` and retried each minute
+  for up to an hour, with "Held back by a busy hour on the radio, sir. Heard at ...".
+  A wordless burst on the channel of an active named call joins that call; `_merge`
+  and `_attach` prefer a named call over a busy spell. Updates sound only when the
+  call itself sounded, at most `LOUD_UPDATES` (2); gap 120 s. A long call keeps its
+  first transmission (`_keep_said`). Summaries count repeats ("(twice)"). The brief
+  after the morning summary starts where the summary ended (`brief_line(..., after_summary_only)`).
+- TELEGRAM: "Where is it", "Get me a location", "anyone hurt", "is the fire out" go to
+  the call (`SCANNER_ASK_RE`, anchored) within `ASK_WINDOW_S` (90 min); "keep me
+  updated / let me know when the fire is out" FOLLOWS it (`desk.follow`, swept every
+  minute; told when it ends, or after 2 h of silence, as an audible "watch" message).
+  A remark replied to a call is still a remark; a question without "?" counts
+  (`_QUESTIONISH`). getUpdates 502s and network blips are one INFO line, not a traceback.
+Also: `honesty.CLAIMED` (with no tool run, "I pulled/checked/looked it up" becomes the
+truth - the 11-24 Amber Alert answer invented a feed); analyst view that failed to
+arrive no longer reads as "no analyst covers it"; Finnhub errors log their type, and a
+403 plan limit is remembered across restarts for a week (`finnhub:forbidden`); SpaceX
+(SPCX), Anthropic (ANT), Cerebras (CBRS) are listed now (`LISTED_SINCE`), and the private
+list speaks in the past tense once older than six months; "Nvidia a buy" no longer
+becomes "bye" (`audio/stt._finance_words`, `tests/test_finance_words.py`); NWS alerts
+name HIS zone (`nws.home_zones`, the /points lookup) not the first in the list; "we
+spoke once"; the barge-in wake model is warmed at boot; the mic restart after a silent
+start binds the loop first; the heat alert names which Python process it is
+(`thermal_watch.describe`); the console health log no longer blames an "older build".
+
+Left for HIM (asked, not changed): keep emergency mode on (since 11-13)? routine medical
+calls silent at night? drop the supplement/retainer nudges (2 of 69 marked done)?
+stabbings / structure fires / Route 9 crashes outside the ring? download a MassGIS
+street list (about half of Framingham street names are misheard)? remove the
+mislearned brain_examples ("did you do it" -> time, "continue" -> render_how) from his
+DB? rotate the Telegram bot token and Finnhub key (they appear in plain text in the
+08-26/08-29 Claude transcripts)? 55% of transcribable hits are never transcribed:
+that is the console's side.

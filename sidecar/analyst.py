@@ -209,7 +209,7 @@ def candidates(stories: list[dict]) -> list[tuple[str, int]]:
 
 
 def stance(*, name: str, percent: float, consensus: str, buy: int, hold: int,
-           sell: int, analysts: int, held: bool) -> tuple[str, str]:
+           sell: int, analysts: int, held: bool, unknown: bool = False) -> tuple[str, str]:
     """(verdict, one sentence). What analysts think, and whether it is buyable now.
 
     This is the shape he asked for. Analysts supply the view; today's move
@@ -221,6 +221,11 @@ def stance(*, name: str, percent: float, consensus: str, buy: int, hold: int,
             f"down {abs(pct):.1f}% today" if pct < 0 else "flat today")
     mine = " — and you own it" if held else ""
 
+    if unknown:
+        # The view did not ARRIVE - that is not "no analyst covers it". The
+        # 12:30 brief of 2026-12-10 said exactly that of Nvidia (58 of 71 cover
+        # it) because a failed fetch counted as zero.
+        return "no view", f"{name} is {move}; the analysts' view didn't come through just now{mine}."
     if not analysts:
         return "no coverage", f"{name} is {move}, but no analyst covers it{mine}."
 
@@ -306,7 +311,7 @@ class Analyst:
             name=name, percent=quote.get("percent") or 0,
             consensus=v.get("consensus") or "", buy=int(v.get("buy") or 0),
             hold=int(v.get("hold") or 0), sell=int(v.get("sell") or 0),
-            analysts=int(v.get("analysts") or 0), held=held)
+            analysts=int(v.get("analysts") or 0), held=held, unknown=not v)
         return {"symbol": symbol, "name": name, "price": quote.get("price"),
                 "percent": quote.get("percent"), "held": held,
                 "verdict": verdict, "line": line,

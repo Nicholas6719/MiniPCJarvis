@@ -845,12 +845,17 @@ async def debug_silence(body: dict, x_jarvis_token: str | None = Header(None)):
                 await asyncio.sleep(5)
             if speaker.silent_until <= _t.time() and mic._stream is None:
                 try:
+                    # bind the loop HERE, on it: a mic that was never started
+                    # (a silent start) has none to fall back on off the loop -
+                    # "no running event loop", 2026-12-07 20:59
+                    mic._loop = mic._loop or asyncio.get_running_loop()
                     await asyncio.to_thread(mic.start)
                     logging.getLogger("jarvis").info("test mute over: microphone back on")
                 except Exception:
                     logging.getLogger("jarvis").warning("microphone did not come back after the mute", exc_info=True)
         spawn(_ears_back(), name="ears-back")
     elif mic._stream is None:
+        mic._loop = mic._loop or asyncio.get_running_loop()
         await asyncio.to_thread(mic.start)
     return {"ok": True, "until": speaker.silent_until, "mic": mic._stream is not None}
 

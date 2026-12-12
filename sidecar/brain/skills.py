@@ -1756,7 +1756,7 @@ def say_self_assess(_slots: dict, _res: dict) -> str:
         r = {}
     bits = []
     if r.get("turns"):
-        bits.append(f"This week we've spoken {r['turns']} times")
+        bits.append("This week we've spoken " + ("once" if r['turns'] == 1 else f"{r['turns']} times"))
         if r.get("reflex_first_ms") is not None:
             bits.append(f"my first word came in {self_report._tenths(r['reflex_first_ms'])} on reflexes")
         if r.get("model_first_ms") is not None:

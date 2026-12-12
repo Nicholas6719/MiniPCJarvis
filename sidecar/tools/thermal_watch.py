@@ -67,9 +67,9 @@ def cpu_snapshot() -> dict[int, tuple[str, float]]:
     return out
 
 
-def busiest(before: dict, after: dict, skip=("system idle process", "idle")) -> tuple[str, float]:
-    """(name, CPU seconds used between the two snapshots) for the top process."""
-    best, used = "", 0.0
+def busiest_pid(before: dict, after: dict, skip=("system idle process", "idle")) -> tuple[int, str, float]:
+    """(pid, name, CPU seconds used between the two snapshots) for the top process."""
+    best_pid, best, used = 0, "", 0.0
     for pid, (name, t1) in after.items():
         if name.lower() in skip or pid == 0:
             continue
@@ -77,8 +77,45 @@ def busiest(before: dict, after: dict, skip=("system idle process", "idle")) -> 
         t0 = before[pid][1] if pid in before and before[pid][0] == name else 0.0
         d = t1 - t0
         if d > used:
-            best, used = name, d
-    return best, used
+            best_pid, best, used = pid, name, d
+    return best_pid, best, used
+
+
+def busiest(before: dict, after: dict, skip=("system idle process", "idle")) -> tuple[str, float]:
+    """(name, CPU seconds used between the two snapshots) for the top process."""
+    _pid, name, used = busiest_pid(before, after, skip)
+    return name, used
+
+
+# What a Python process IS, from its command line. "The busiest thing running
+# is a Python process" reached him four times (2026-12-03..08) and told him
+# nothing he could act on.
+_PY_JOBS = (("hunyuan", "a detailed 3D render"), ("triposr", "a 3D render"), ("create3d", "a 3D render"),
+            ("tests", "a JARVIS test run"), ("pocket", "my voice engine"), ("tts", "my voice engine"),
+            ("parakeet", "my speech recognition"), ("whisper", "my speech recognition"),
+            ("llama", "my language model"))
+
+
+def describe(pid: int, name: str, cmdline: list[str] | None = None) -> str:
+    """In his words, and for Python, which Python."""
+    said = friendly(name)
+    if (name or "").lower().removesuffix(".exe") not in ("python", "pythonw"):
+        return said
+    try:
+        if cmdline is None:
+            import psutil
+            cmdline = psutil.Process(pid).cmdline()
+    except Exception:
+        return said
+    line = " ".join(cmdline[1:]).replace("\\", "/").lower()
+    for word, job in _PY_JOBS:
+        if word in line:
+            return job
+    script = next((a for a in cmdline[1:] if a.lower().endswith(".py")), "")
+    if script:
+        return f"a Python script, {script.replace(chr(92), '/').rsplit('/', 1)[-1]}"
+    mod = next((cmdline[i + 1] for i, a in enumerate(cmdline[:-1]) if a == "-m"), "")
+    return f"a Python program, {mod}" if mod else said
 
 
 class ThermalWatch:
@@ -139,8 +176,8 @@ class ThermalWatch:
             try:
                 a = await asyncio.to_thread(cpu_snapshot)     # every process: off the loop
                 await asyncio.sleep(1.0)
-                name, _ = busiest(a, await asyncio.to_thread(cpu_snapshot))
-                top = f" The busiest thing running is {friendly(name)}." if name else ""
+                pid, name, _ = busiest_pid(a, await asyncio.to_thread(cpu_snapshot))
+                top = f" The busiest thing running is {describe(pid, name)}." if name else ""
             except Exception:
                 pass
             said = (f"The {which} is at {t:.0f} degrees, sir - close to where it slows itself down."
@@ -164,12 +201,12 @@ class ThermalWatch:
             elif now - self.load_since >= IDLE_LOAD_S and now - self.last_idle_at > IDLE_EVERY_S:
                 self.last_idle_at = now
                 mins = int((now - self.load_since) // 60)
-                name = ""
+                name, pid = "", 0
                 try:
-                    name, _ = busiest(self.load_snap, await asyncio.to_thread(cpu_snapshot))
+                    pid, name, _ = busiest_pid(self.load_snap, await asyncio.to_thread(cpu_snapshot))
                 except Exception:
-                    pass
-                who = f": {friendly(name)} was using most of it" if name else ""
+                    log.debug("busiest process unknown", exc_info=True)
+                who = f": {describe(pid, name)} was using most of it" if name else ""
                 said = (f"While you were away, the processor ran above half for {mins} minutes{who}. "
                         "That's what keeps the fans going.")
                 from delivery import NOTABLE

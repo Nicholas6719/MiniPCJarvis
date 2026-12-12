@@ -274,8 +274,14 @@ def main() -> int:
                  "Once that\u2019s done, I\u2019ll review the logs.", "Then I\u2019ll check the log files for errors."):
         check(f"{said[:40]!r} is a promise to go and work", honesty.unbacked_promise(said) == honesty.CANT_WORK)
     for said in ("It is four in the afternoon, sir.", "I'll open it now.", "Paris is the capital of France.",
-                 "I can set a reminder for that if you like.", "Maybe try a walk, sir."):
+                 "I can set a reminder for that if you like.", "Maybe try a walk, sir.",
+                 "You checked it yesterday, sir.", "The checked bag fee is $35.", "I can check that for you."):
         check(f"{said[:40]!r} promises nothing", honesty.unbacked_promise(said) is None)
+    # audit 2026-12-11: the missed Amber Alert was explained with a feed nobody read
+    for said in ("I pulled the latest breaking-news feed at 10:34 PM, which listed the Wayland Amber Alert.",
+                 "I checked the scanner logs and nothing came through.", "I’ve verified the drivers are current.",
+                 "I just looked it up: it opens at nine."):
+        check(f"{said[:40]!r} claims work nothing did", honesty.unbacked_promise(said) == honesty.CANT_CLAIM)
     import orchestrator as O
     o = O.Orchestrator.__new__(O.Orchestrator)
     cuts: list = []

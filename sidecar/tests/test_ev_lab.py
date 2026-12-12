@@ -250,6 +250,12 @@ def main() -> int:
           and TW.friendly("MsMpEng.exe") == "Windows Defender" and TW.friendly("blender.exe") == "blender")
     a = {1: ("a.exe", 10.0), 2: ("b.exe", 5.0)}
     b = {1: ("a.exe", 12.0), 2: ("b.exe", 25.0), 3: ("c.exe", 4.0)}
+    check("a Python process says which one (audit 2026-12-11: 'a Python process' four times)",
+          TW.describe(1, "python.exe", ["python.exe", "C:\\x\\hunyuan_worker.py"]) == "a detailed 3D render"
+          and TW.describe(1, "python.exe", ["python.exe", "tests\\test_faster.py"]) == "a JARVIS test run"
+          and TW.describe(1, "python.exe", ["python.exe", "C:\\tools\\backup.py"]) == "a Python script, backup.py"
+          and TW.describe(1, "brave.exe") == "Brave",
+          TW.describe(1, "python.exe", ["python.exe", "C:\\tools\\backup.py"]))
     check("the busiest is the one that used the most in the window, not the oldest",
           TW.busiest(a, b) == ("b.exe", 20.0), TW.busiest(a, b))
 

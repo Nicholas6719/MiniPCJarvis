@@ -82,6 +82,7 @@ KINDS: dict[str, Kind] = {k.key: k for k in (
     Kind("vehicle_fire", "a vehicle fire", "fire", 4, False),
     Kind("small_fire", "a small fire", "fire", 3, False),
     Kind("smoke_investigation", "a smoke investigation", "fire", 3, False),
+    Kind("odor", "an odor investigation", "fire", 3, False),
     Kind("co_alarm", "a carbon monoxide call", "fire", 3, False),
     Kind("wires_down", "wires down", "fire", 3, False),
     Kind("alarm", "a fire alarm", "fire", 2, False),
@@ -145,8 +146,16 @@ PATTERNS: dict[str, re.Pattern] = {
                        r"|\bheavy fire\b|\bflames? (?:showing|visible|through|from|coming)\b"
                        r"|\bfire (?:showing|through the roof|in the walls|extending|extension"
                        r"|on (?:the )?(?:first|second|third|1st|2nd|3rd) floor)\b"
-                       r"|\bdefensive (?:operations?|attack|mode)\b|\ball hands\b"),
-    "hazmat": _P(r"\b(?:haz ?mat|hazardous (?:materials?|spill|leak)|chemical (?:spill|leak|release|odor|smell)"
+                       r"|\bdefensive (?:operations?|attack|mode)\b|\ball hands\b"
+                       # Framingham, 2026-12-11 17:37: "Looks like we might have
+                       # our extension into the attic" - the fire spreading, unread
+                       r"|\bextension (?:in)?to the (?:attic|walls?|roof|cockloft|second floor|third floor|exposure)\b"),
+    # A chemical SMELL is an odor investigation, not a hazmat incident: on
+    # 2026-12-10 at 01:54 a heating system's smell sounded on his phone as "a
+    # hazardous-materials incident". A spill, leak or release still is one.
+    "odor": _P(r"\b(?:chemical|unknown|strange|burning|electrical|foul) (?:odou?r|smell)s?\b"
+               r"|\b(?:odou?r|smell) investigation\b"),
+    "hazmat": _P(r"\b(?:haz ?mat|hazardous (?:materials?|spill|leak)|chemical (?:spill|leak|release)"
                  r"|fuel (?:spill|leak)|(?:oil|diesel|gasoline) spill|tanker (?:leak|rollover)"
                  r"|unknown (?:substance|powder)|white powder)\b"),
     "smoke_showing": _P(r"\bsmoke showing\b|\bheavy smoke\b|\bsmoke (?:coming |pushing )?from (?:the )?"
@@ -161,7 +170,16 @@ PATTERNS: dict[str, re.Pattern] = {
     "structure_fire": _P(r"\b(?:structure|house|building|apartment|dwelling|residential|commercial|garage|barn) fire\b"
                          r"(?!\s+(?:alarm|activation|detector|system|panel|box|drill|inspection))"
                          r"|\bfire in (?:the |a )?(?:building|house|home|apartment|basement|attic|unit|garage)\b"
-                         r"|\breported (?:structure )?fire\b"),
+                         # (the old "reported fire" alternative lived here with no
+                         # alarm lookahead: "a reported fire alarm activation" was a
+                         # structure fire. The pattern below covers it, with one.)
+                         # How Framingham dispatches one (2026-12-11 17:27, 8 Mellon
+                         # St, and 14:12 as Parakeet's "Reporter Fire"): "Report of a
+                         # possible fire." Both were missed. Not an alarm, a hydrant,
+                         # or a "report of a firewall/firearm" (one word, so \b stops it).
+                         r"|\breport(?:ed|er)?(?: of)? (?:a )?(?:possible |smoke and |structure )?fire\b"
+                         r"(?!\s+(?:alarm|activation|detector|system|panel|box|drill|inspection|hydrant|lane"
+                         r"|department|chief|station|extinguisher|truck|engine|marshal|prevention|code|watch|works?)\b)"),
     "gas_leak": _P(r"\b(?:gas (?:leak|odor|smell|main|line)|(?:odor|smell) of (?:natural )?gas|natural gas"
                    r"|struck (?:a )?gas (?:line|main))\b"),
     "brush_fire": _P(r"\b(?:brush|grass|woods|forest|wildland|leaf|field) fire\b"),
@@ -187,7 +205,11 @@ PATTERNS: dict[str, re.Pattern] = {
                       r"|shooting (?:with|victim|incident|scene|suspect|at \d|an? (?:ak[- ]?\d*|gun|rifle|firearm|weapon|pistol|handgun))"
                       r"|person shot|(?:has been|was|been|got) shot|gunshot wounds?|gsw|shot ?spotter)\b"),
     "armed_person": _P(r"\b(?:armed (?:person|subject|suspect|male|female|individual|man|woman|robbery|party)"
-                       r"|(?:man|male|female|woman|subject|person|party|someone|suspect) (?:with|armed with|holding"
+                       # subjects as dispatchers really say them: Wellesley PD, 2026-12-06,
+                       # "Somebody with a knife chasing them around" and "he was holding a
+                       # knife" made no call at all
+                       r"|(?:man|male|female|woman|subject|person|party|someone|somebody|anybody|anyone|suspect"
+                       r"|guy|individual|he|she|they)(?: was| is|'s| were| are)? (?:with|armed with|holding"
                        r"|waving|brandishing) (?:a )?(?:gun|firearm|handgun|pistol|rifle|shotgun|knife|machete|weapon)"
                        r"|brandish(?:ed|ing)? (?:a )?(?:gun|firearm|knife|weapon)|weapon (?:involved|showing|displayed)"
                        r"|(?:gun|knife) involved|threatening (?:\w+ )?with (?:a )?(?:gun|knife))\b"),
@@ -285,7 +307,13 @@ RESOLVED = re.compile(
     r"|(?:units?|engines?|companies|everyone|all units) (?:can |may )?(?:clear|return|go back)"
     r"|clearing (?:the )?scene|(?:back|returning) (?:in|to) (?:service|quarters)"
     r"|cancel (?:all units|the call|that call)|disregard|code 4|unable to locate|gone on arrival"
-    r"|no longer needed|stand ?down|accidental activation|burnt food)\b", re.I)
+    # "stand down" only for everyone. Every one of the nine heard by 2026-12-11
+    # was said to ONE unit ("Hey one, stand down", "you can stand down") - and
+    # that closed the whole Pike crash, so the next dispatch became a second
+    # sounding "crash" message (12-11 05:34).
+    r"|(?:all (?:units|companies|engines|apparatus)|everyone|everybody|units|companies) (?:can |may |should )?stand ?down"
+    r"|stand ?down (?:all|everyone|everybody)"
+    r"|no longer needed|accidental activation|burnt food)\b", re.I)
 _STRUCTURE = re.compile(r"\b(?:structure|house|home|building|apartment|dwelling|residence|residential|"
                         r"commercial|condo|duplex|roof|attic|basement|eaves|floor|garage)\b", re.I)
 _VEHICLE = re.compile(r"\b(?:car|vehicle|auto|truck|bus|motorcycle)\b", re.I)
@@ -815,6 +843,9 @@ _HEARD_AS: tuple[tuple[re.Pattern, str], ...] = (
     (re.compile(rf"\b(?:later|larry){_N_NEXT}", re.I), "Ladder"),
     (re.compile(r"\b(?:fox|box) (?:alone|along)\b", re.I), "box alarm"),
     (re.compile(rf"\bboxing{_N_NEXT}", re.I), "box alarm"),
+    # Route 20 through Sudbury and Wayland: "556 Boston Close Road", "297 Boss
+    # Close Road" (2026-11/12) were Boston Post Road, and read as closures
+    (re.compile(r"\b(?:boston|boss|bostin|bosten) clos(?:e|ed) road\b", re.I), "Boston Post Road"),
 )
 
 
@@ -839,6 +870,22 @@ def full_response(units: list[str]) -> bool:
     return len(rigs) >= 3 and len({u.split()[0].lower() for u in rigs}) >= 2
 
 
+# "556 Boston Close Road", "192 ball closed road": a house number and a word
+# or two before "close road" is an ADDRESS the radio garbled, not a closure.
+# "Engine 3, close the road" is still a closure: the street-name form has no
+# "the", and its number is not a unit's.
+_IN_ADDRESS = re.compile(r"(?:^|[^a-z0-9]\s*)([a-z]+)?\s*\b\d{1,5}\s+(?:[a-z']+\s+){0,2}$", re.I)
+_ADDR_UNIT_WORDS = {"engine", "ladder", "tower", "rescue", "truck", "squad", "tanker", "car", "ambulance",
+               "medic", "unit", "units", "a", "box", "station", "district", "sector", "cruiser"}
+
+
+def _address_not_closure(text: str, m: re.Match) -> bool:
+    if not re.fullmatch(r"clos(?:e|ed) (?:road|street)", m.group(0), re.I):
+        return False
+    a = _IN_ADDRESS.search(text[:m.start()])
+    return bool(a) and (a.group(1) or "").lower() not in _ADDR_UNIT_WORDS
+
+
 def read(text: str, channel_town: str = "") -> Reading:
     """Everything the rules can see in one transmission."""
     text = repair(text)
@@ -848,7 +895,9 @@ def read(text: str, channel_town: str = "") -> Reading:
     # have a crash be on anyone A1?" (Natick FD, 2026-11-07) asked, it told
     # nothing. ~neg~ scrubbing keeps the punctuation, so sentences line up.
     found = [k for k, rx in PATTERNS.items()
-             if any(not _sentence(scrubbed, m.start(), m.end())[2] for m in rx.finditer(scrubbed))]
+             if any(not _sentence(scrubbed, m.start(), m.end())[2]
+                    and not (k == "road_closure" and _address_not_closure(scrubbed, m))
+                    for m in rx.finditer(scrubbed))]
     ts = set(found)
     # a vehicle that is "fully involved" is a vehicle fire, not a house
     if "vehicle_fire" in ts and not _STRUCTURE.search(scrubbed):
@@ -874,6 +923,10 @@ def read(text: str, channel_town: str = "") -> Reading:
     # the bigger word wins inside a family: a working fire is also a structure fire
     if ts & {"working_fire", "multiple_alarm"}:
         ts -= {"structure_fire", "smoke_showing", "smoke_investigation", "alarm"}
+    # a real fire or hazmat call that also mentions a smell is that call
+    if "odor" in ts and ts & {"hazmat", "gas_leak", "working_fire", "structure_fire", "smoke_showing",
+                              "multiple_alarm", "persons_trapped", "small_fire", "vehicle_fire", "co_alarm"}:
+        ts.discard("odor")
     if "armed_person" in ts:
         ts.discard("robbery")
     if "entrapment" in ts or "rollover" in ts or "pedestrian_struck" in ts:

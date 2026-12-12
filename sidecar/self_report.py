@@ -113,7 +113,7 @@ def lines(hours: float = 24) -> list[tuple[str, str]]:
         return []
     if not r.get("turns"):
         return []
-    said = [f"Yesterday we spoke {r['turns']} times"]
+    said = ["Yesterday we spoke " + ("once" if r['turns'] == 1 else f"{r['turns']} times")]
     if r.get("reflex_first_ms") is not None:
         said.append(f"my first word came in {_tenths(r['reflex_first_ms'])} on reflexes")
     if r.get("model_first_ms") is not None:

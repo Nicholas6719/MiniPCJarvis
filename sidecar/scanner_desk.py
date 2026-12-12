@@ -74,6 +74,7 @@ SENT = ("spoken", "telegram")
 # when it is major AND confirmed. scanner.ring overrides the list.
 DEFAULT_RING = ("Natick", "Ashland", "Sudbury", "Wayland", "Southborough", "Marlborough", "Sherborn")
 UPDATE_MAX = 8                # pushed updates per call: after that its message is only edited
+LOUD_UPDATES = 2              # ...of which at most this many make a sound
 
 
 def ring() -> set[str]:
@@ -81,6 +82,30 @@ def ring() -> set[str]:
     got = _cfg("ring", None)
     names = [str(x) for x in got] if isinstance(got, (list, tuple)) and got else list(DEFAULT_RING)
     return {home_town().name, *names}
+
+
+def _keep_said(said: list[dict]) -> list[dict]:
+    """The last SAID_KEEP transmissions - but never at the cost of the FIRST.
+    The 12-11 fire at 8 Mellon St talked for an hour; by its eleventh line the
+    dispatch itself ("Report of a possible fire. 8 Mellon Street...") had been
+    dropped, and with it the only words that held the address."""
+    if len(said) <= SAID_KEEP:
+        return said
+    return [said[0]] + said[-(SAID_KEEP - 1):]
+
+
+def _tally(phrases: list[str]) -> list[str]:
+    """The same phrase twice is said once, with a count: the morning summary
+    of 2026-12-09 read "a fire alarm in Natick and a fire alarm in Natick"."""
+    counts = Counter(phrases)
+    out, seen = [], set()
+    for p in phrases:
+        if p in seen:
+            continue
+        seen.add(p)
+        n = counts[p]
+        out.append(p if n == 1 else f"{p} ({'twice' if n == 2 else f'{n} times'})")
+    return out
 
 
 def headword(label: str) -> str:
@@ -97,6 +122,10 @@ BOARD_EARLIER_S = 3 * 3600        # ...and this far back it is still listed as e
 UNSENT = "net:"
 UNSENT_MAX_S = 2 * 3600.0
 UNSENT_WHY = ("telegram did not accept it",)
+# A call the hourly ceiling held: retried each minute once there is room, while
+# the call is still live, for up to CAPPED_MAX_S after it was last heard.
+CAPPED = "cap:"
+CAPPED_MAX_S = 3600.0
 # THE QUIET FEED (2026-11-07, his words after four hours of nothing: "I haven't
 # gotten anything from Jarvis yet?! ... No way there hasn't been anything in
 # over an hour"). The desk heard 400 transmissions and built two crashes, two
@@ -571,6 +600,39 @@ FOLLOWUP_RE = re.compile(
     r"|go on|say more|keep going|what else|anything else)"
     r"(?:\s+please)?\s*[.!?]*\s*$", re.I)
 
+# Questions only a scanner call answers - where, how bad, is it over. During
+# the 2026-12-11 fire he typed "Where is it", "Get me a location" and "Can it
+# say anything about their condition": none matched FOLLOWUP_RE, none ended in
+# "?", so all three went to the general model - which gave the wrong address
+# twice and said the fire was still going after the radio called knockdown.
+# Searched in a short message (twelve words at most); they reach back only to a
+# call told within ASK_WINDOW_S.
+_CALL = r"(?:it|that|this|there|the (?:fire|call|crash|accident|scene|incident|house|building))"
+SCANNER_ASK_RE = re.compile(
+    r"^\s*(?:(?:and|so|ok|okay|jarvis|hey|um|well)[,.!]?\s+)*(?:"
+    # where: the whole message is about the call's place, never "where should I eat"
+    rf"where(?:'?s| is| was| exactly| at)?(?: {_CALL})?(?: exactly| at| now)?"
+    r"|(?:can you |could you |please )?(?:get|give|send|tell) me (?:a |the |its |their )?(?:exact )?(?:location|address|street)"
+    rf"(?: (?:of|for) {_CALL})?"
+    rf"|(?:what'?s|what is|what was) (?:the|its) (?:exact )?(?:location|address|street)(?: (?:of|for) {_CALL})?"
+    r"|(?:exact )?(?:location|address)"
+    rf"|(?:is|was|are) (?:{_CALL}|everyone|anyone|anybody|they) (?:still )?(?:out|over|going|burning|active|ok(?:ay)?"
+    r"|hurt|injured|clear|done|under control)"
+    r"|(?:was |is |are )?any(?:one|body)? (?:hurt|injured|trapped|transported)|any (?:injuries|casualties)"
+    r"|(?:can (?:it|you) say |do (?:we|you) know |)(?:anything )?(?:about )?(?:their|his|her|the patients?'?s?|the victims?'?s?) condition"
+    rf"|how bad (?:is|was) {_CALL}|which units|who(?:'?s| is) (?:there|on scene|responding)"
+    r")\s*[.!?]*\s*$", re.I)
+# "Keep me updated - let me know when the fire is out" (12-11 17:50) got "Did
+# you mean follow that news story?" and no watch: a call he asks to follow
+# tells him, with a sound, when the radio says it is over.
+FOLLOW_RE = re.compile(
+    r"\b(?:keep me (?:updated|posted|informed|in the loop)"
+    r"(?!\s+(?:on|about|with)\s+(?!(?:it|that|this|them|the (?:fire|call|crash|scene|accident))\b))"
+    r"|(?:let me know|tell me|text me|message me|ping me|update me) (?:when|if|once) (?:it'?s|it is|the fire'?s?|the fire is"
+    r"|they'?re|they are|that'?s|that is|it gets|everyone'?s?|the road'?s?|the road is)"
+    r"|follow (?:it|that|this|the (?:call|fire|crash)))", re.I)
+ASK_WINDOW_S = 90 * 60
+
 
 def parse_summary(out: str, fields: list[tuple[str, int]] | None = None) -> dict | None:
     """The model's JSON, checked; None when there is nothing usable. The first
@@ -940,6 +1002,10 @@ class ScannerDesk:
             self._last_retry = now
             await self._retry_pending()
             try:
+                await self._sweep_followed()
+            except Exception:
+                self._log_every("followed", 3600, logging.WARNING, "scanner: the followed-calls check failed", exc=True)
+            try:
                 await self._morning_summary(now)
             except Exception:
                 self._log_every("morning", 3600, logging.WARNING, "scanner: the morning summary failed", exc=True)
@@ -994,8 +1060,8 @@ class ScannerDesk:
             return
         if await asyncio.to_thread(self.process_running):
             self._log_every("silent", 21600, logging.WARNING,
-                            "scanner: BC125AT Console is running but /api/health does not answer "
-                            "(an older build without --serve?); leaving it alone")
+                            "scanner: BC125AT Console is running but /api/health did not answer in time "
+                            "(busy, or started without --serve); leaving it alone")
             return
         self._down_attempts += 1
         self.spawns += 1
@@ -1167,8 +1233,17 @@ class ScannerDesk:
         town = row["town"]
         for inc in store.incidents_since(now - float(_cfg("merge_minutes", 90)) * 60, town):
             # an earlier burst, or a fire serious enough to explain the traffic;
-            # a fire alarm or a CO call left open must not swallow a real burst
-            if (inc["burst"] and not inc["types"]) or (
+            # a fire alarm or a CO call left open must not swallow a real burst.
+            # ...and THE CALL ON THIS CHANNEL THAT IS MAKING THE TRAFFIC. On
+            # 2026-12-11 a burst that had gained words (a full response, a
+            # medical) no longer matched, so every few minutes the same fire
+            # opened another "unusually busy" incident - five for one fire -
+            # and their messages spent the hour's room.
+            same_channel = (inc["channel"] == name and inc["status"] == "active"
+                            and now - float(inc["last_ts"] or 0) <= 1800
+                            and (inc["burst"] or int(inc["severity"] or 0)
+                                 >= rules.KINDS["fire_response"].severity))
+            if (inc["burst"] and not inc["types"]) or same_channel or (
                     inc["family"] in ("fire", "ems") and inc["status"] == "active"
                     and int(inc["severity"] or 0) >= rules.KINDS["structure_fire"].severity):
                 fields = {"last_ts": now, "burst": 1}
@@ -1470,6 +1545,7 @@ class ScannerDesk:
         if agreed:
             said_row["agreed"] = True
         match = None
+        wordless = None         # a busy spell: taken only if no named call will have these words
         for inc in store.incidents_since(now - float(_cfg("merge_minutes", 90)) * 60, town):
             if reading.street and inc["street"]:
                 if reading.street == inc["street"]:
@@ -1488,11 +1564,20 @@ class ScannerDesk:
                 if reading.family in ("police", "ems") and inc["types"] and \
                         not set(reading.types) & set(inc["types"]):
                     continue
+                if inc["burst"] and not inc["types"] and not reading.street:
+                    # 2026-12-11: "fire on the second floor" went to the newest
+                    # wordless busy spell, and the call that named 8 Mellon St
+                    # never learned its fire was working - the URGENT went out
+                    # with no address. A named call of the family comes first.
+                    wordless = wordless or inc
+                    continue
                 match = inc
                 break
             if not reading.types and reading.resolved and inc["channel"] == row.get("name") and inc["status"] == "active":
                 match = inc
                 break
+        if match is None and wordless is not None:
+            match = wordless
         if match is None and reading.street:
             # Mutual aid: "Engine 2 on scene at 88 Eliot Street" does not say
             # Natick again - the same street on the same channel is the same call
@@ -1519,7 +1604,7 @@ class ScannerDesk:
             return iid
         inc = match
         fields: dict = {"last_ts": max(float(inc["last_ts"]), now), "hits": int(inc["hits"] or 0) + 1,
-                        "said": (inc["said"] + [said_row])[-SAID_KEEP:],
+                        "said": _keep_said(inc["said"] + [said_row]),
                         "details": _union(inc.get("details") or [], rules.details(text), 8)}
         esc = rules.escalation(inc["types"], reading) if reading.types else ""
         if page and not inc.get("paged"):
@@ -1598,6 +1683,12 @@ class ScannerDesk:
         name = row.get("name") or ""
         now = float(row.get("end_ts") or row.get("ts") or self.now())
         open_now = store.open_on_channel(name, now - self.CONTEXT_WINDOW_S)
+        # A wordless busy spell is the channel's traffic, not a second call:
+        # counted, it left "Search on the second floor" and "extension into the
+        # attic" joining nothing during the 2026-12-11 fire.
+        named = [i for i in open_now if not (i.get("burst") and not i.get("types"))]
+        if named:
+            open_now = named
         if len(open_now) != 1:
             return None
         inc = open_now[0]
@@ -1614,7 +1705,7 @@ class ScannerDesk:
         said_row = {"ts": row["ts"], "text": text[:SAID_TEXT_MAX], "hit": row["id"], "channel": name, "max": SAID_TEXT_MAX,
                     "conf": round(float(conf), 2), "context": True}
         fields: dict = {"last_ts": max(float(inc["last_ts"]), now), "hits": int(inc["hits"] or 0) + 1,
-                        "said": (inc["said"] + [said_row])[-SAID_KEEP:],
+                        "said": _keep_said(inc["said"] + [said_row]),
                         "details": _union(inc.get("details") or [], facts, 8),
                         "units": _union(inc.get("units") or [], reading.units, 10)}
         if not inc.get("address") and reading.address and fire_or_ems:
@@ -1790,7 +1881,10 @@ class ScannerDesk:
         return int(new)
 
     # ------------------------------------------------------------ updates, as they are heard
-    UPDATE_GAP_S = 45.0           # at most one pushed update per call per this long
+    # At most one pushed update per call per this long. 45 s let 20 of 116
+    # updates (2026-11-25..12-11) arrive within 90 s of the last, saying it
+    # again; the call's own message is still edited live in between.
+    UPDATE_GAP_S = 120.0
     def _snapshot(self, inc: dict) -> dict:
         return {"label": inc.get("label") or "", "address": inc.get("address") or "",
                 "details": list(inc.get("details") or []), "units": list(inc.get("units") or []),
@@ -1816,7 +1910,10 @@ class ScannerDesk:
                     - self._stems(" ".join(old.get("details") or []) + " " + " ".join(old.get("units") or [])))
         facts = [d for d in now_["details"] if d not in (old.get("details") or []) and d != "units on scene"]
         units = [u for u in now_["units"] if u not in (old.get("units") or [])]
-        if now_["summary"] and old.get("summary") and fresh >= 2:
+        # A re-told summary must bring three new words, not two (a rewording
+        # passed at two), and nothing is re-told about a call already over:
+        # #1773 said "the traffic says it is over", then re-summarised the crash.
+        if now_["summary"] and old.get("summary") and fresh >= 3 and not old.get("over"):
             lines.append(self.told(inc))
         else:
             if facts:
@@ -1837,6 +1934,11 @@ class ScannerDesk:
         self.UPDATE_GAP_S and UPDATE_MAX per call. It sounds only for a call that
         is itself danger; everything else arrives silently."""
         iid = int(inc["id"])
+        if await self._tell_followed_over(inc):
+            # he asked to be told when it ended: that message IS the update
+            self._pushed[iid] = dict(self._snapshot(inc), ts=self.now(),
+                                     n=int((self._pushed.get(iid) or {}).get("n", 0)) + 1)
+            return
         if not inc.get("msg_id") or not inc.get("tier") or (inc.get("burst") and not inc.get("types")):
             return
         old = self._pushed.get(iid)
@@ -1859,8 +1961,14 @@ class ScannerDesk:
         self._update_due.discard(iid)
         n = int(old.get("n", 0)) + 1
         head = self.headline(inc, inc.get("tier") or FYI)
-        types = [t for t in (inc.get("types") or []) if t in rules.KINDS]
-        loud = any(rules.KINDS[t].danger for t in types) and not self.quiet_hours()
+        # An update sounds only when the call itself is one that sounds - an
+        # URGENT, or a local call in emergency mode - and only its first two:
+        # Canton, 18 miles out, sent silently and then SOUNDED four updates in
+        # eight minutes (2026-11-26), because "danger" alone decided it. The
+        # rest go quietly, on the quiet feed's ceiling, never the room a new
+        # call in his town needs.
+        loud = ((inc.get("tier") == URGENT or self.loud_local(inc))
+                and not self.quiet_hours() and n <= LOUD_UPDATES)
         kind = "scanner-local" if loud else "scanner-fyi"
         # claimed before it is sent: a failed send is not retried as a flood
         self._pushed[iid] = dict(self._snapshot(inc), ts=now, n=n)
@@ -1868,6 +1976,10 @@ class ScannerDesk:
                                 subject=f"{kind}: update - {inc.get('label')} - {inc.get('town')}",
                                 written=f"UPDATE - {head}\n{body}")
         log.info("scanner update %d for #%d -> %s: %s", n, iid, r.get("delivered"), body)
+        if r.get("message_id"):
+            # a reply to the update - or "where is it" straight after it - is
+            # about this call too (more_mid is what call_for_followup reads)
+            store.update_incident(iid, {"more_mid": int(r["message_id"])})
         if len(self._pushed) > 256:
             self._pushed = dict(list(self._pushed.items())[-128:])
 
@@ -2218,7 +2330,7 @@ class ScannerDesk:
         inc = store.incident(iid)
         if not inc:
             return
-        unsent = str(inc.get("pending") or "").startswith(UNSENT)
+        unsent = str(inc.get("pending") or "").startswith((UNSENT, CAPPED))
         tier, why = self.decide(inc)
         if tier is None:
             if why != inc["decided"] or unsent:
@@ -2226,6 +2338,13 @@ class ScannerDesk:
                 log.info("scanner: #%d not sent - %s", iid, why)
             return
         have, want = _RANK.get(inc["tier"] or "", 0), _RANK[tier]
+        held = str(inc.get("pending") or "")
+        if trigger is not None and held.startswith(CAPPED) and held[len(CAPPED):] == tier:
+            # held by the ceiling at this same level: the minute retry sends it
+            # when there is room. Asking again on every transmission only logged
+            # "budget spent" fifty times in an hour (2026-12-11). Worse news
+            # (a higher tier) is not held here.
+            return
         update = bool(escalated) and want == have and bool(inc["delivered_ts"])
         if want < have or (want == have and not update):
             return                                  # already told at this level
@@ -2261,7 +2380,9 @@ class ScannerDesk:
         if unsent and now - float(inc["first_ts"] or now) >= 300:
             # late through no fault of the call: say so, and when it was heard
             at = dt.datetime.fromtimestamp(float(inc["first_ts"])).strftime("%I:%M %p").lstrip("0")
-            note = f"Delayed, sir - I could not reach your phone. Heard at {at}. "
+            note = (f"Held back by a busy hour on the radio, sir. Heard at {at}. "
+                    if str(inc.get("pending") or "").startswith(CAPPED)
+                    else f"Delayed, sir - I could not reach your phone. Heard at {at}. ")
             text, written = note + text, (note + written if written else written)
         # CLAIM, THEN SPEAK: the incident records what it is about to be sent
         # before anything goes out. If that write fails, nothing is sent.
@@ -2292,9 +2413,17 @@ class ScannerDesk:
                  f"; {rwhy}" if rwhy else "", text)
         if outcome not in SENT:
             revert = {"tier": inc["tier"] or "", "delivered_ts": inc["delivered_ts"] or 0}
-            if rwhy == "said recently" or (rwhy == "hourly message budget spent" and tier != FYI):
-                # delivery's repeat window - or its hourly ceiling, which must
-                # never simply lose an emergency: retried when it opens
+            if rwhy == "hourly message budget spent":
+                # THE CEILING HOLDS A CALL, IT NEVER LOSES ONE. A quiet or
+                # emergency-mode call used to be dropped here for good - the
+                # 8 Mellon St fire in his own town, 2026-12-11. Now it waits
+                # for room and goes out the minute there is some, saying it
+                # was held (_retry_pending).
+                # A wordless busy-spell count is the exception: late, it says nothing.
+                if not (inc.get("burst") and not inc.get("types")):
+                    revert["pending"] = CAPPED + tier
+            elif rwhy == "said recently":
+                # delivery's repeat window: retried when it opens
                 revert["pending"] = tier
             elif rwhy in UNSENT_WHY:
                 # his phone could not be reached: NOT lost, tried again each minute
@@ -2382,6 +2511,20 @@ class ScannerDesk:
                                 inc["id"], UNSENT_MAX_S // 60)
                     continue
                 self._spawn_task(self._consider(inc["id"], None, ""), name=f"scanner-unsent-{inc['id']}")
+                continue
+            if str(tier).startswith(CAPPED):
+                if inc["status"] != "active" or now - float(inc["last_ts"] or 0) > CAPPED_MAX_S:
+                    store.update_incident(inc["id"], {"pending": ""})
+                    log.warning("scanner: #%d was held by the hourly ceiling and is over now - let go", inc["id"])
+                    continue
+                want = str(tier)[len(CAPPED):]
+                kind = ("scanner_local" if want == FYI and self.loud_local(inc)
+                        else "scanner_fyi" if want == FYI else "scanner")
+                if self.deliverer is None:
+                    from delivery import delivery
+                    if not delivery.has_budget(ALERT, kind):
+                        continue                       # still no room: next minute
+                self._spawn_task(self._consider(inc["id"], None, ""), name=f"scanner-capped-{inc['id']}")
                 continue
             gap = float(config.get("proactive", "urgent_repeat_minutes" if tier == URGENT else
                                    "repeat_cooldown_minutes", default=10 if tier == URGENT else 45)) * 60
@@ -2663,13 +2806,77 @@ class ScannerDesk:
         if mid:
             store.update_incident(iid, {"more_mid": int(mid)})
 
-    def latest_told(self) -> dict | None:
+    def latest_told(self, window: float | None = None) -> dict | None:
         """The call he was most recently sent (for "tell me more about that
         call" asked aloud), within the follow-up window."""
         now = self.now()
-        told = [i for i in store.incidents_since(now - self.FOLLOWUP_WINDOW_S)
-                if i.get("tier") and float(i.get("delivered_ts") or 0) >= now - self.FOLLOWUP_WINDOW_S]
+        window = self.FOLLOWUP_WINDOW_S if window is None else float(window)
+        told = [i for i in store.incidents_since(now - window)
+                if i.get("tier") and float(i.get("delivered_ts") or 0) >= now - window]
         return max(told, key=lambda i: float(i["delivered_ts"])) if told else None
+
+    # ------------------------------------------------------------ calls he asked to follow
+    FOLLOW_KEY = "scanner:followed"
+    FOLLOW_MAX_S = 12 * 3600          # a follow lapses if the call is never called over
+
+    def follow(self, iid: int) -> str:
+        """"Let me know when the fire is out": the moment the radio says this
+        call is over he is told, with a sound (it is his watch), whatever the
+        update limits. Kept in volatile so a restart does not forget it."""
+        import volatile
+        doc = (volatile.get(self.FOLLOW_KEY) or {}).get("value") or {}
+        now = self.now()
+        doc = {k: v for k, v in doc.items() if now - float(v) < self.FOLLOW_MAX_S}
+        doc[str(int(iid))] = now
+        volatile.put(self.FOLLOW_KEY, doc, source="scanner")
+        inc = store.incident(iid) or {}
+        what = inc.get("label") or "that call"
+        where = f" at {inc['address']}" if inc.get("address") else (f" in {inc['town']}" if inc.get("town") else "")
+        if inc.get("status") == "over":
+            return f"The radio already called {what}{where} over, sir."
+        return f"I'll tell you the moment the radio says {what}{where} is over, sir."
+
+    def followed(self) -> dict[int, float]:
+        import volatile
+        doc = (volatile.get(self.FOLLOW_KEY) or {}).get("value") or {}
+        return {int(k): float(v) for k, v in doc.items() if self.now() - float(v) < self.FOLLOW_MAX_S}
+
+    FOLLOW_QUIET_S = 2 * 3600        # a followed call silent this long: he is told, and it is let go
+
+    async def _sweep_followed(self) -> None:
+        """Each minute: a followed call that ended without a refresh being due,
+        or that the radio simply stopped talking about, still gets its answer."""
+        for iid in list(self.followed()):
+            inc = store.incident(iid)
+            if not inc:
+                continue
+            if inc.get("status") == "over":
+                await self._tell_followed_over(inc)
+            elif self.now() - float(inc.get("last_ts") or 0) > self.FOLLOW_QUIET_S:
+                import volatile
+                doc = {k: v for k, v in ((volatile.get(self.FOLLOW_KEY) or {}).get("value") or {}).items()
+                       if k != str(iid)}
+                volatile.put(self.FOLLOW_KEY, doc, source="scanner")
+                head = self.headline(inc, inc.get("tier") or FYI)
+                await self._deliver(f"{head}: the radio has been quiet about it for two hours, sir, so it is "
+                                    "most likely over. I've stopped following it.", ALERT,
+                                    key=f"watch:scanner:{iid}:quiet", subject="watch",
+                                    written=f"QUIET - {head}\nNothing on the radio for two hours: most likely over.")
+
+    async def _tell_followed_over(self, inc: dict) -> bool:
+        """The answer to his follow, once. True when this call was followed and
+        is now over (told or not - it is taken off the list either way)."""
+        iid = int(inc["id"])
+        if inc.get("status") != "over" or iid not in self.followed():
+            return False
+        import volatile
+        doc = {k: v for k, v in ((volatile.get(self.FOLLOW_KEY) or {}).get("value") or {}).items() if k != str(iid)}
+        volatile.put(self.FOLLOW_KEY, doc, source="scanner")      # claimed before it is said
+        head = self.headline(inc, inc.get("tier") or FYI)
+        r = await self._deliver(f"{head}: the radio says it is over, sir.", ALERT, key=f"watch:scanner:{iid}",
+                                subject="watch", written=f"OVER - {head}\nThe radio says it is over.")
+        log.info("scanner: followed call #%d is over -> %s", iid, r.get("delivered"))
+        return True
 
     async def tell_more(self, iid: int) -> tuple[str, str]:
         """(written, spoken): everything known about one call, as it stands
@@ -2844,7 +3051,11 @@ class ScannerDesk:
         r = await self._deliver(spoken, ALERT, key=f"scanner-night:{day}",
                                 subject="scanner-fyi: the night's calls", written=written)
         log.info("scanner: morning summary -> %s: %s", r.get("delivered"), spoken)
-        return str(r.get("delivered")) in SENT
+        sent = str(r.get("delivered")) in SENT
+        if sent:
+            # what it covered, so the brief after it says only what is NEW
+            volatile.put(self.MORNING_KEY, {"day": day, "end": end_dt.timestamp()}, source="scanner")
+        return sent
 
     def hearing_now(self, now: float) -> dict | None:
         """The deaf stretch still going on now, or None: {start, n, recorded}."""
@@ -3093,10 +3304,10 @@ class ScannerDesk:
             lines.append("Busy spells: " + ", ".join(
                 f"{rules.parse_label(i.get('channel') or '').spoken} {_hm(float(i['first_ts']))}" for i in busy[:6]))
         if calls:
-            said = [f"{i.get('label')} in {i.get('town')}" if i.get("town") != home else f"{i.get('label')} here"
-                    for i in calls[:3]]
-            joined = said[0] if len(said) == 1 else ", ".join(said[:-1]) + f" and {said[-1]}"
-            spoken = f"Overnight on the scanner, sir: {joined}" + (f", and {len(calls) - 3} more" if len(calls) > 3 else "") + "."
+            said = _tally([f"{i.get('label')} in {i.get('town')}" if i.get("town") != home
+                           else f"{i.get('label')} here" for i in calls])
+            joined = said[0] if len(said) <= 1 else ", ".join(said[:3][:-1]) + f" and {said[:3][-1]}"
+            spoken = f"Overnight on the scanner, sir: {joined}" + (f", and {len(said) - 3} more" if len(said) > 3 else "") + "."
             if note:
                 spoken += " " + note
         elif note:
@@ -3122,12 +3333,27 @@ class ScannerDesk:
             s += f" (over by {_hm(inc['last_ts'])})"
         return s
 
-    def brief_line(self, since_ts: float) -> str:
+    def brief_line(self, since_ts: float, after_summary_only: bool = True) -> str:
         """One line for a brief: "Overnight on the scanner: 23 calls; worth
         knowing: a working fire at 45 Union Avenue in Framingham (over by
         1:10 AM)." Empty when the scanner heard nothing and was not down."""
         now = self.now()
+        # The overnight summary already went to his phone: the brief that
+        # follows it repeated the same calls (audit 2026-12-11). Start where
+        # the summary stopped, and say nothing if nothing came after it.
+        after_summary = False
+        if after_summary_only:                  # (not when he asks for the whole stretch)
+            try:
+                import volatile
+                got = (volatile.get(self.MORNING_KEY) or {}).get("value") or {}
+                end = float(got.get("end") or 0)
+                if got.get("day") == dt.datetime.fromtimestamp(now).strftime("%Y-%m-%d") and since_ts < end <= now:
+                    since_ts, after_summary = end, True
+            except Exception:
+                log.debug("morning summary state unreadable", exc_info=True)
         hits = store.hits_since(since_ts, until=now + 1)
+        if not hits and after_summary:
+            return ""
         if not hits:
             if self.up is False and self.down_since and self.down_since <= since_ts + (now - since_ts) / 2:
                 return "The scanner console was offline, so I have nothing from the radio."
@@ -3138,7 +3364,9 @@ class ScannerDesk:
         note = " ".join(x for x in (_hearing_note(deaf_spans(hits)), _gap_note(_quiet_gaps(hits, since_ts, now))) if x)
         start, end = dt.datetime.fromtimestamp(since_ts), dt.datetime.fromtimestamp(now)
         hours = (now - since_ts) / 3600
-        if end.hour < 12 and hours >= 5 and (start.date() < end.date() or start.hour < 5):
+        if after_summary:
+            lead = "On the scanner since the overnight summary"
+        elif end.hour < 12 and hours >= 5 and (start.date() < end.date() or start.hour < 5):
             lead = "Overnight on the scanner"
         elif hours <= 1.5:
             lead = "In the last hour on the scanner"
@@ -3161,9 +3389,10 @@ class ScannerDesk:
         busy = f"{len(spells)} busy spell{'s' if len(spells) != 1 else ''} with no words I could make out" \
             if spells else ""
         if incs:
-            line += "; worth knowing: " + ", ".join(self._item(i) for i in incs[:3])
-            if len(incs) > 3:
-                line += f", and {len(incs) - 3} more"
+            items = _tally([self._item(i) for i in incs])
+            line += "; worth knowing: " + ", ".join(items[:3])
+            if len(items) > 3:
+                line += f", and {len(items) - 3} more"
             if busy:
                 line += f"; also {busy}"
         elif busy:
@@ -3392,7 +3621,7 @@ class ScannerDesk:
 
     def _say_summary(self) -> str:
         now = self.now()
-        line = self.brief_line(now - 12 * 3600)
+        line = self.brief_line(now - 12 * 3600, after_summary_only=False)
         return line or "Nothing on the scanner in the last twelve hours, sir."
 
     async def _say_health(self) -> str:
