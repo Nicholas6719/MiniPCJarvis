@@ -4817,6 +4817,22 @@ SKILLS: list[Skill] = [
         "what are your capabilities", "what can i ask you", "what can you help me with",
         "tell me what you can do", "what are you capable of"],
         speak=say_capabilities),
+    Skill("favor", None, [
+        # 2026-12-21 17:26: "I need you to do me a favor" went to the model,
+        # cold after twenty hours, and he heard "Hmm, let me check." and then
+        # "Sure, what can I do?" a second and a half later, one on top of the
+        # other. An opener is not a question to look anything up for: it is
+        # answered at once, and the window stays open for what follows.
+        "i need a favor", "i need you to do me a favor", "do me a favor", "can you do me a favor",
+        "could you do me a favor", "i have a favor to ask", "i need your help", "i need some help",
+        "can you help me with something", "could you help me out", "i need you for something",
+        "i need something"],
+        # (Questions - "I have a question", "can I ask you something" - are
+        # go_ahead's: it already answers them at once.)
+        # ONLY the opener. "I need you to render me a full suit" must never
+        # land here because it begins the same way.
+        slots=lambda t: {"said": t} if _OPENER_ONLY.match(t or "") else None,
+        speak=lambda s, _r: "Of course, sir. What do you need?"),
     Skill("wakeack", None, [
         # "wake up" embeds near the sleep cluster — without its own skill the guard in
         # slots_sleep sends it to the LLM, which answers a wake request with whatever
@@ -4980,6 +4996,17 @@ _MARGINAL_WAKE = MARGINAL_WAKE
 _FOLLOWUP_WORDS = frozenset("""why how what when where who which really seriously more again continue stop cancel
 yes no yeah yep nope sure thanks thank please repeat louder quieter next back done wait pause resume
 mute unmute sleep goodnight goodbye bye hello hi nevermind help status time weather news""".split())
+
+
+_OPENER_ONLY = re.compile(
+    r"^\s*(?:(?:hey|ok|okay|so|um|uh|jarvis)[,.]?\s+)*"
+    r"(?:(?:can|could|would|will)\s+you\s+)?"
+    r"(?:do\s+me\s+a\s+(?:favou?r|solid)"
+    r"|i(?:\s+(?:need|have|got)|(?:'|’)ve\s+got)\s+a\s+(?:favou?r(?:\s+to\s+ask)?|question|request)"
+    r"|i\s+need\s+(?:you\s+to\s+do\s+me\s+a\s+favou?r|your\s+help|some\s+help|you\s+for\s+something|something)"
+    r"|help\s+me\s+(?:with\s+something|out)"
+    r"|(?:(?:can|may|could)\s+)?i\s+ask\s+you\s+(?:something|a\s+question))"
+    r"(?:[,.]?\s*(?:jarvis|sir|please))?\s*[.!?]*\s*$", re.I)
 
 
 def stray_followup(text: str) -> bool:

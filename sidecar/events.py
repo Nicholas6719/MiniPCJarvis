@@ -57,7 +57,10 @@ class EventBus:
                 # bounded: a UI client that stops reading must not stall the voice
                 # pipeline (emit is inline in the turn path, once per token/sentence)
                 await asyncio.wait_for(ws.send_text(payload), timeout=2.0)
-            except Exception:
+            except Exception as e:
+                # said, so a stall in the voice path can be traced to the window
+                log.info("a UI client did not take %r (%s) - dropping it so it reconnects",
+                         kind, type(e).__name__)
                 await self.detach(ws)
                 # AND CLOSE IT, or the HUD never finds out. Detached, the socket
                 # was skipped by every later emit while the client still sat in

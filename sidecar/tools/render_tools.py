@@ -129,7 +129,50 @@ async def make_hologram(description: str = "", image_path: str = "", tier: int =
                         skip: int = 0, pieces: list | None = None,
                         reference: str = "",
                         scouted_model: dict | None = None,
-                        detailed: bool = False) -> dict:
+                        detailed: bool = False, fit_to_me: bool = False) -> dict:
+    """SIZED TO HIM (2026-12-21: "a full Spider-Man suit for my size and
+    height"). Without his height there is nothing to size by, so he is asked
+    first; with it, every question this render asks carries the fitting along,
+    so "yes" builds the fitted one."""
+    if fit_to_me:
+        import body_fit
+        if not body_fit.measurements():
+            return {"needs": "height",
+                    "spoken": "I'll size it to you, sir - how tall are you?",
+                    "instruction": ("Ask his height. When he answers, call measure_me with it, "
+                                    "then call make_hologram again with the same description "
+                                    "and fit_to_me true.")}
+    r = await _make_hologram(description, image_path, tier, name, confirmed, skip, pieces,
+                             reference, scouted_model, detailed, bool(fit_to_me))
+    if fit_to_me and isinstance(r, dict) and isinstance(r.get("_ask"), dict):
+        r["_ask"].setdefault("args", {})["fit_to_me"] = True
+    return r
+
+
+def _fit_finished(r: dict, desc: str) -> dict:
+    """A finished one-piece model, scaled to his body when it is something worn
+    whole (a suit, a cape). Pieces were sized as they were built."""
+    import body_fit
+    if r.get("built_in_parts"):
+        r["fitted"] = True
+        return r
+    got = body_fit.fit_file(r["stl"], desc)
+    if got.get("stl"):
+        r["stl"] = got["stl"]
+        r["fitted"] = True
+        r["fit_note"] = (f"sized to {got['sized_to']} - "
+                         f"{got['longest_mm'] / 10:.0f} centimetres on its longest side")
+    else:
+        r["fit_note"] = f"not resized: {got.get('error')}"
+    return r
+
+
+async def _make_hologram(description: str = "", image_path: str = "", tier: int = -1,
+                         name: str = "", confirmed: bool = False,
+                         skip: int = 0, pieces: list | None = None,
+                         reference: str = "",
+                         scouted_model: dict | None = None,
+                         detailed: bool = False, fit_to_me: bool = False) -> dict:
     """Make a 3D model and put it up, in the background, with an estimate.
 
     `reference` and `scouted_model` are not for the model to fill in: they are
@@ -339,7 +382,7 @@ async def make_hologram(description: str = "", image_path: str = "", tier: int =
             import components
             from tools.fabrication import safe_name
             r = await components.build_each(desc, list(pieces),
-                                            safe_name(name or desc))
+                                            safe_name(name or desc), fit=fit_to_me)
             if r.get("error") and not r.get("stl"):
                 r = await create3d.build(t, desc, image_path, name, skip=skip,
                                          progressive=True, reference=reference,
@@ -353,6 +396,12 @@ async def make_hologram(description: str = "", image_path: str = "", tier: int =
             r = await create3d.build(t, desc, image_path, name, skip=skip,
                                      progressive=True, reference=reference,
                                      scouted_model=scouted_model, detailed=detailed)
+        if fit_to_me and r.get("stl") and not r.get("error"):
+            try:
+                r = await asyncio.to_thread(_fit_finished, r, desc)
+            except Exception:
+                log.warning("could not size the model to him", exc_info=True)
+                r["fit_note"] = "not resized: the fitting failed"
         if r.get("stl") and not r.get("error"):
             # Put it up the moment it exists. "Anything becomes a hologram" is
             # the phase; a finished mesh he has to ask to see is half of it.
@@ -450,6 +499,10 @@ def register_all() -> None:
                          "description": "he asked for a DETAILED / high-quality / proper "
                                         "one: the slower volumetric reconstruction "
                                         "(minutes) instead of the quick relief"},
+            "fit_to_me": {"type": "boolean",
+                          "description": "he wants it SIZED TO HIM - 'for my size', 'fit me', "
+                                         "'my height', 'look at me': uses his measurements "
+                                         "(see measure_me) and asks his height if unknown"},
             "pieces": {"type": "array", "items": {"type": "string"},
                        "description": "for tier 6 only: the exact components he "
                                       "agreed to, passed straight back from the "

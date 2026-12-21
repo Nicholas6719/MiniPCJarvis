@@ -80,11 +80,14 @@ def main() -> int:
     print("\n-- nothing happens until the name is heard --")
     orch = (ROOT / "orchestrator.py").read_text(encoding="utf-8")
     loop = orch[orch.index("wake word detected (%.2f)"):]
-    block = loop[:loop.index("await self.play_sound(\"chime\")") + 40]
+    block = loop[:loop.index('spawn(bus.emit("wake"') + 60]
     i_check = block.index("await self._name_heard(")
     for what in ("await self.wake_if_sleeping()", "await self._surface()",
-                 'await bus.emit("wake"', 'await self.play_sound("chime")', "self._listen_flag.set()"):
+                 'spawn(bus.emit("wake"', 'await self.play_sound("chime")', "self._listen_flag.set()"):
         check(f"{what} waits for the name", block.index(what) > i_check, (block.index(what), i_check))
+    check("the chime is not held behind the window (2026-12-21: 4.8 s to the chime)",
+          block.index('await self.play_sound("chime")') < block.index('spawn(bus.emit("wake"')
+          and 'spawn(self._announce_awake()' in orch and "wake timeline:" in orch)
     check("a rejection is counted", "self.wakes_rejected += 1" in block)
     check("...and shown, not just logged", 'reason="no name"' in block and "wake_suppressed" in block)
     check("...and takes the fresh wake score with it", "self._wake_score_fresh = None" in block[i_check:])

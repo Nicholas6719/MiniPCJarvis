@@ -317,6 +317,13 @@ class RenderQueue:
                 extra = f"Though {r['mesh_warning']}." if r.get("mesh_warning") else ""
             if extra:
                 line += " " + extra
+            # SIZED TO HIM: said, with what it was sized by - or that it wasn't
+            if r.get("fit_note"):
+                line += f" It's {r['fit_note']}." if not r["fit_note"].startswith("not ") \
+                    else f" Though it's {r['fit_note']}."
+            elif r.get("sized"):
+                line += " Each piece is sized to you: " + ", ".join(
+                    f"the {k} to {v}" for k, v in list(r["sized"].items())[:4]) + "."
             # THE TEST, OFFERED (E.V., 2026-12-03): named words, not a yes/no,
             # because this line may reach his phone where no "yes" is heard.
             if r.get("stl"):

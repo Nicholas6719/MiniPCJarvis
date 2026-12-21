@@ -6167,3 +6167,46 @@ mislearned brain_examples ("did you do it" -> time, "continue" -> render_how) fr
 DB? rotate the Telegram bot token and Finnhub key (they appear in plain text in the
 08-26/08-29 Claude transcripts)? 55% of transcribable hits are never transcribed:
 that is the console's side.
+
+### 2026-12-21 - the voice audit: one minute of talking, four failures
+
+He mostly reads the scanner on Telegram. At 17:26 he spoke to JARVIS for the first time
+in days, and one minute went wrong in four ways. All four are gated by
+`tests/test_voice_audit_dec21.py`, which is in the build.
+- WAKE: "Jarvis, wake up" scored 0.96, but the chime came 4.8 s later at the dark screen,
+  so he thought it hadn't heard him. `wake_and_verify` took 0.9 s; the rest was the
+  "wake"/"awake" HUD emits, awaited with a 2 s send timeout each, on a throttled web view.
+  The chime now plays first, and both emits are spawned (`_announce_awake`). A
+  `wake timeline:` log line splits name check / screen+window / chime time. The events.py
+  detach of a slow UI client is logged now.
+- "I need you to do me a favor" went to gpt-oss cold (first token 6.4 s). The filler
+  "Hmm, let me check." took 2.5 s to synthesise and played on top of "Sure, what can I
+  do?". Fixes: a `favor` reflex (`_OPENER_ONLY`, whole-utterance openers only) answers
+  "Of course, sir. What do you need?" at once. Fillers are now `_Filler` strings, and the
+  speaker drops one that isn't ready within `FILLER_LATE_S` (1.5 s) or arrives after the
+  answer's first token.
+- CUT OFF AT "FULL", twice: "I need you to render me a full" got FAST ("long enough"),
+  although the turn model said 0.01. The retry partial "...a f" got turn 0.91 and SNAP.
+  endpoint.py now has `_CUT_WORD` (a lone letter is a half-heard word -> PATIENT) and
+  `_HALF_NOUN` (determiner + adjective at the end -> PATIENT). A turn model under
+  INCOMPLETE now beats the length rule (`LONG_ENOUGH` -> PATIENT) and FAST -> NORMAL.
+- "Spider Man suit." answered "What would you like rendered fully?" but went to the
+  `project_status` reflex ("No project is open"). The orchestrator now records a question
+  the LLM ends on (`_llm_asked`). A short answer (8 words or fewer, within 90 s) skips
+  reflexes, except `ANSWER_KEEPS` (sleep, stop, volume...). The tool shortlist reads the
+  question and the answer together.
+- NEW, what he asked for: a suit SIZED TO HIM. `body_fit.py` takes `measure_me(height)`:
+  his height is parsed ("five ten", 5'10, 178 cm) and kept in volatile `body:measurements`
+  and memory. Proportions come from height (Drillis & Contini fractions), said as
+  estimates. With the camera, head-to-toe pose landmarks are scaled by his height. That
+  needs `pose_landmarker_full.task` (~9 MB, Google's mediapipe-models bucket), which is
+  NOT downloaded until he says yes. It is looked for in `sidecar/models` and
+  `%APPDATA%\JARVIS\models`. `make_hologram(fit_to_me=true)` asks his height first if
+  unknown, carries the flag through the cost question's "yes", and scales a finished
+  suit to his height. `components.build_each(fit=True)` sizes each piece (mask->head,
+  gloves->hand, boots->foot...) before the bench. The render-done line says what it
+  was sized to.
+- WATCH: `apple/MAC_COMPUTER_USE_SETUP.md` is a brief for Claude on his MacBook with
+  computer use and iPhone Mirroring. It covers sign/install, running the Shortcut once
+  and its permissions, and the Messages automation. It stops for him at every password
+  and code.

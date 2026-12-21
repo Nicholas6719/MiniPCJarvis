@@ -467,6 +467,11 @@ async def _release_camera(why: str) -> None:
         log.debug("could not release the camera", exc_info=True)
 
 
+
+class _Filler(str):
+    """A filler line ("Let me see."), marked so the speaker can drop it when it
+    would only arrive late or on top of the answer."""
+
 class Orchestrator:
     def __init__(self) -> None:
         self.sm = StateMachine()
@@ -524,6 +529,13 @@ class Orchestrator:
 
     async def _wake_from_sleep(self) -> None:
         await self._surface()
+        # NOT AWAITED. A send to the HUD may wait up to 2 s for a web view the
+        # dark screen has throttled, and the chime - the only sign he was heard
+        # - waited behind it (2026-12-21: 4.8 s from the wake to the chime).
+        spawn(self._announce_awake(), name="awake-emit")
+
+    @staticmethod
+    async def _announce_awake() -> None:
         try:
             await bus.emit("awake", summary="back from sleep")
         except Exception:
@@ -1606,7 +1618,9 @@ class Orchestrator:
                     # chime played and he sat listening to a room. Nothing below
                     # this line runs until the name is heard. ~100 ms; the words
                     # spoken meanwhile are queued, not lost.
+                    _t_name = time.time()
                     ok, heard = await self._name_heard(snap, score)
+                    _name_ms = int((time.time() - _t_name) * 1000)
                     if not ok:
                         self.wakes_rejected += 1
                         self._wake_score_fresh = None
@@ -1618,11 +1632,14 @@ class Orchestrator:
                     self._dark_wake = dark          # read by the capture, before the flag
                     self._listen_flag.set()
                     chimed = False
+                    _surf_ms = 0
                     if self.sm.state == State.SLEEPING:
                         # must also LEAVE the sleeping state, not just raise the window —
                         # the capture/turn path only runs from IDLE, so restoring the
                         # window alone left him awake-looking but deaf.
+                        _t_surf = time.time()
                         await self.wake_if_sleeping()
+                        _surf_ms = int((time.time() - _t_surf) * 1000)
                         if dark:
                             # the monitor has been told to wake; give its
                             # speakers the same courtesy before the chime -
@@ -1647,9 +1664,18 @@ class Orchestrator:
                         # for him focuses Brave over the top of him. Saying his
                         # name is a deliberate approach; it brings him forward.
                         await self._surface()
-                    await bus.emit("wake", score=round(score, 2))
+                    # the chime first: it is what he is waiting for, and the
+                    # window can be told after
                     if not chimed:
                         await self.play_sound("chime")
+                    spawn(bus.emit("wake", score=round(score, 2)), name="wake-emit")
+                    # WHERE THE SECONDS WENT. 2026-12-21 17:26: 4.8 s from the
+                    # wake to the chime at a dark screen, he decided he had not
+                    # been heard and said the name again - and the log could
+                    # not say which step took the time.
+                    log.info("wake timeline: name check %d ms, screen and window %d ms, chime out "
+                             "%d ms after the wake%s", _name_ms, _surf_ms,
+                             int((time.time() - last_fire) * 1000), " (dark screen)" if dark else "")
         except asyncio.CancelledError:
             raise
         finally:
@@ -2281,11 +2307,16 @@ class Orchestrator:
                     return
                 reflex = await brain.decide(
                     text, context=_with_last_skill(self, _screen_context()))
+                if reflex and self._answers_my_question(text, reflex[0].name):
+                    log.info("%r answers the question I just asked - to the conversation, not the "
+                             "%s reflex", text[:60], reflex[0].name)
+                    reflex = None
             except Exception:
                 log.exception("brain decide failed - falling back to the LLM")
         self.metrics.mark("brain_ms")
         if reflex and (not reflex[0].llm_after
                        or (reflex[0].direct_if is not None and reflex[0].direct_if(text))):
+            self._llm_asked = None          # whatever the model asked, this moved on
             await self._reflex_turn(text, reflex, t_start)
             return
         # ---- a stray word in the open window ----------------------------
@@ -2522,6 +2553,11 @@ class Orchestrator:
                 self._history = self._history[-20:]
                 self._hist_base = max(0, self._hist_base - trimmed)
             memory.log_turn("assistant", full_reply)
+            # THE MODEL ASKED HIM SOMETHING: his next short line is the answer
+            # (see _answers_my_question). Recorded with what he had said, so the
+            # tool shortlist can read the two together.
+            self._llm_asked = ((time.time(), text) if strip_markdown(full_reply).rstrip().endswith("?")
+                               else None)
         breakdown = self.metrics.finish()
         latency = int((time.time() - t_start) * 1000)
         _lc = dict(getattr(local_llm, "last_call", {}) or {})
@@ -2552,6 +2588,7 @@ class Orchestrator:
             self._schedule_history_rewarm()
 
     _FILLERS = ["Let me see.", "One moment.", "Let me think.", "Hmm, let me check.", "Just a second."]
+    FILLER_LATE_S = 1.5
     _TOOL_FILLERS = {"web_search": ["Searching.", "Let me look that up.", "Checking the web."],
                      "research": ["Let me dig into that.", "Researching."],
                      "show_images": ["Finding pictures."],
@@ -2576,7 +2613,7 @@ class Orchestrator:
             choice = pool[(pool.index(choice) + 1) % len(pool)]
         self._last_filler = choice
         await bus.emit("filler", text=choice)
-        await speak_queue.put(choice)
+        await speak_queue.put(_Filler(choice))
 
     async def _exec_skill(self, skill, args: dict, queue: asyncio.Queue,
                           prefetched: dict | None = None) -> str:
@@ -3389,6 +3426,27 @@ class Orchestrator:
         await queue.put(clean_for_speech(reply))
         return reply
 
+    # Reflexes that still win over an answer: the ones that end or steer the
+    # conversation itself.
+    ANSWER_KEEPS = {"sleep", "wakeack", "go_ahead", "render_stop", "media_stop", "volume_set",
+                    "volume_rel", "mute", "unmute", "scanner_quiet"}
+    ANSWER_WINDOW_S = 90.0
+
+    def _answers_my_question(self, text: str, skill: str = "") -> bool:
+        """Is this short line his answer to a question the MODEL just asked?
+
+        2026-12-21 17:27: "What would you like rendered fully?" - "Spider Man
+        suit." - and the reflexes, which see one utterance at a time, answered
+        "No project is open at the moment, sir." The question was the model's,
+        so the answer goes back to the model, with the conversation it belongs
+        to. A dismissal or a stop still works mid-question."""
+        asked = getattr(self, "_llm_asked", None)
+        if not asked or skill in self.ANSWER_KEEPS:
+            return False
+        if time.time() - asked[0] > self.ANSWER_WINDOW_S:
+            return False
+        return len((text or "").split()) <= 8
+
     def _keep_honest(self, sentence: str, used_tools: list, cuts: list) -> str:
         """A sentence that promises to watch, to tell him later or to go and
         work, in a turn where nothing was actually set up, becomes the truth
@@ -3420,7 +3478,14 @@ class Orchestrator:
         # can call it again.
         already = {tc["function"]["name"] for m in messages
                    for tc in (m.get("tool_calls") or [])}
-        tools = await shortlist.pick(registry, raw_user or user_text, keep=already)
+        # An answer to the model's own question is read WITH what he asked
+        # before it: "Spider Man suit." alone offers no render tool at all.
+        _asked = getattr(self, "_llm_asked", None)
+        _pick_text = raw_user or user_text
+        if _asked and time.time() - _asked[0] <= self.ANSWER_WINDOW_S and raw_user \
+                and len(raw_user.split()) <= 8:
+            _pick_text = f"{_asked[1]} {raw_user}"
+        tools = await shortlist.pick(registry, _pick_text, keep=already)
         must_use_tool = bool(SEARCH_INTENT.search(raw_user or "")
                              or (ARTEFACT_ORDER.search(raw_user or "")
                                  and not CREATIVE_INTENT.search(raw_user or "")))
@@ -3760,12 +3825,26 @@ class Orchestrator:
                         continue
                     if self.remote_turn:
                         continue   # remote turn: text goes to the phone, not the speakers
+                    filler = isinstance(sentence, _Filler)
+                    _ft = getattr(self, "_first_token", None)
+                    if filler and _ft is not None and _ft.is_set():
+                        continue   # the answer itself is already on its way
                     first = True
                     t_sent = time.time()
                     try:
                         async for chunk in tts.synthesize_stream(sentence,
                                                                  self._speak_cancel):
                             if self._speak_cancel.is_set():
+                                break
+                            # A LATE FILLER IS NOT A FILLER. 2026-12-21 17:26:
+                            # "Hmm, let me check." took 2.5 s to synthesise,
+                            # played five seconds after he stopped talking, and
+                            # the answer landed on its heels. Not ready within
+                            # FILLER_LATE_S, or the answer has arrived: dropped.
+                            if first and filler and (time.time() - t_sent > self.FILLER_LATE_S
+                                                     or (_ft is not None and _ft.is_set())):
+                                log.info("filler %r dropped: ready %d ms after it was asked for",
+                                         str(sentence), int((time.time() - t_sent) * 1000))
                                 break
                             if first:
                                 # Where the reply's first sound actually waits:

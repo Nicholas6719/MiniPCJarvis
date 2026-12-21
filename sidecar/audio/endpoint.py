@@ -73,6 +73,17 @@ _QUESTION_STEM = re.compile(r"^\s*(?:what|who|when|where|why|which|how|is|are|do
                             r"open|close|play|set|remind|search|look|read)\b", re.I)
 
 
+# the last token is one letter that is not a word on its own
+_CUT_WORD = re.compile(r"(?:^|\s)(?![aiAI]\b)[A-Za-z]-?\s*[.?!]?\s*$")
+# an article or possessive, then one describing word, then nothing
+_HALF_NOUN = re.compile(
+    r"\b(?:a|an|the|my|your|some|another|this|that)\s+"
+    r"(?:full|whole|complete|entire|new|big|small|little|large|huge|quick|short|long|good|nice|"
+    r"proper|real|custom|detailed|simple|basic|high|low|full-size|full-sized|life-size|life-sized|"
+    r"3d|3-d|three-d)"
+    r"\s*[.?!]?\s*$", re.I)
+LONG_ENOUGH = "long enough to be a whole thought"
+
 COMPLETE = 0.85    # turn model: confidently finished
 INCOMPLETE = 0.15  # turn model: confidently mid-thought
 
@@ -91,8 +102,18 @@ def budget_for(text: str, brain_hit: bool, turn_p: float | None = None) -> tuple
         if secs == FAST:
             return SNAP, why + ", and it sounded finished"
         return FAST, "unclear by the words but it sounded finished"
-    if turn_p <= INCOMPLETE and secs == NORMAL:
-        return PATIENT, "unclear by the words and it sounded unfinished"
+    if turn_p <= INCOMPLETE:
+        if secs == NORMAL:
+            return PATIENT, "unclear by the words and it sounded unfinished"
+        # "LONG ENOUGH" IS THE WEAKEST REASON THERE IS. "I need you to render me
+        # a full" (2026-12-21 17:26) is eight words; the turn model heard him
+        # mid-breath (0.01) and he was cut off after 0.4 s - twice, and the
+        # second time he had to give up on the sentence. Length alone never
+        # outvotes the sound of a sentence that has not ended.
+        # Every OTHER reason the words gave stands: "who directed jaws?" is a
+        # whole question however it sounded (tests/test_turn_model.py).
+        if why == LONG_ENOUGH:
+            return PATIENT, "long, but it sounded unfinished"
     return secs, why
 
 
@@ -106,6 +127,14 @@ def _by_words(text: str, brain_hit: bool) -> tuple[float, str]:
     # prevent, so the shape of the words gets the first say.
     if _OPEN_PUNCT.search(t) or _DANGLING.search(t) or _STEM_ONLY.match(t):
         return PATIENT, "trails off mid-thought"
+    # A word the recogniser only half heard - "render me a f" - is a word he
+    # was still saying (2026-12-21 17:27:05: cut off at 0.20 s on exactly this).
+    if _CUT_WORD.search(t):
+        return PATIENT, "a word cut off mid-way"
+    # "...me a full", "a new", "the whole": an article and an adjective with no
+    # noun after it is half a noun phrase, whatever the turn model thinks.
+    if _HALF_NOUN.search(t):
+        return PATIENT, "trails off before the noun"
     # Otherwise the brain recognising the whole utterance is the strongest
     # signal there is that it is finished.
     if brain_hit:
@@ -118,7 +147,7 @@ def _by_words(text: str, brain_hit: bool) -> tuple[float, str]:
     if _QUESTION_STEM.match(t) and len(words) >= 3:
         return FAST, "a complete question"
     if len(words) >= 8:
-        return FAST, "long enough to be a whole thought"
+        return FAST, LONG_ENOUGH
     return NORMAL, "unclear"
 
 

@@ -117,6 +117,8 @@ async def lifespan(app: FastAPI):
     company.register_all()        # company mode and "do you recognise me" (E.V.)
     from tools import pulse
     pulse.register_all()          # a webcam heart-rate ESTIMATE (E.V. step 6)
+    import body_fit
+    body_fit.register_all()       # "measure me": a suit sized to HIM (2026-12-21)
     from tools import site_tools
     site_tools.register_all()     # "find me X on Amazon" opens it where he can see it (2026-09-22)
     from tools import text_tools

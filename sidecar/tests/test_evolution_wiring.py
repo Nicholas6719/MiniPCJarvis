@@ -76,6 +76,7 @@ def main() -> int:
     import body           # his watch against his own normal (2026-12-03)
     import focus          # focus mode (2026-12-07)
     import company        # company mode, recognise me (2026-12-07)
+    import body_fit       # "measure me", a suit sized to him (2026-12-21)
     from tools import wellbeing, compare, workstation, calculate, pulse
     mods = (builtin, memory_tools, windows_tools, web_tools, task_tools,
             vision_tools, browser_tools, handoff, file_tools, weather,
@@ -84,7 +85,7 @@ def main() -> int:
             holo_tools, render_tools, model_tools,
             documents, office, image_tools, phone, diagnostics, lab,
             workspace_tools, site_tools, text_tools, watch_tools, market_intel, scanner_desk, body,
-            focus, wellbeing, compare, workstation, calculate, company, pulse)
+            focus, wellbeing, compare, workstation, calculate, company, pulse, body_fit)
     for m in mods:
         m.register_all()
 

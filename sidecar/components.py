@@ -116,7 +116,8 @@ def parse_components(text: str) -> list[str]:
     return names[:MAX_COMPONENTS]
 
 
-async def build_each(description: str, names: list[str], base_name: str) -> dict:
+async def build_each(description: str, names: list[str], base_name: str,
+                     fit: bool = False) -> dict:
     """Make every component on its own, and lay them out together.
 
     Each piece goes through the ordinary route for its own name, so a helmet
@@ -172,6 +173,20 @@ async def build_each(description: str, names: list[str], base_name: str) -> dict
     if len(loaded) < MIN_COMPONENTS:
         return {"error": "the pieces would not read back, sir", "failed": failed}
 
+    # SIZED TO HIM, piece by piece: the mask to his head, the gloves to his
+    # hands, before they go on the bench - so the bench shows them at the
+    # size they will be worn (2026-12-21).
+    if fit:
+        import body_fit
+        meas = body_fit.measurements()
+        sized = []
+        for m, tris in loaded:
+            got = body_fit.target_for(m["said_as"], meas)
+            if got:
+                tris = body_fit.fit_tris(tris, got[0])
+                m["sized_to"] = got[1]
+            sized.append((m, tris))
+        loaded = sized
     widths = [float(t.reshape(-1, 3)[:, 0].max() - t.reshape(-1, 3)[:, 0].min())
               for _, t in loaded]
     gap = max(widths) * GAP
@@ -188,7 +203,8 @@ async def build_each(description: str, names: list[str], base_name: str) -> dict
         await asyncio.to_thread(meshio.write_stl, meshio.translated(tris, off),
                                 str(out))
         placed.append({"name": m["name"], "stl": str(out),
-                       "said_as": m["said_as"], "tier": m.get("tier")})
+                       "said_as": m["said_as"], "tier": m.get("tier"),
+                       "sized_to": m.get("sized_to", "")})
         x += w + gap
 
     whole = d / f"{base_name}.stl"
@@ -211,6 +227,7 @@ async def build_each(description: str, names: list[str], base_name: str) -> dict
     return {"stl": str(whole), "name": base_name, "parts": [p["name"] for p in placed],
             "part_count": len(placed), "built_in_parts": True,
             "components": [p["said_as"] for p in placed],
+            "sized": {p["said_as"]: p["sized_to"] for p in placed if p.get("sized_to")},
             "failed": failed}
 
 
