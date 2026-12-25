@@ -161,6 +161,21 @@ async def home_zones(lat: float, lon: float) -> tuple[str, ...]:
     return got
 
 
+async def in_force() -> list[tuple[str, str]]:
+    """(event, " until 5:00 PM") for every real alert active at his home, one
+    line per event. Raises what the network raises: the caller decides."""
+    from tools.weather import _home_location
+    home = await _home_location()
+    if not home:
+        return []
+    out: dict[str, str] = {}
+    for f in await active(home[0], home[1]):
+        if classify(f)[0] != NONE:
+            p = f.get("properties") or {}
+            out.setdefault(str(p.get("event")), _until(p))
+    return list(out.items())
+
+
 async def scan(seen: set[str] | None = None) -> list[tuple[str, str, str]]:
     """(text, tier, key) for every alert at home worth saying, newest first."""
     try:

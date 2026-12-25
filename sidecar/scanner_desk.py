@@ -58,7 +58,7 @@ import geo
 from config import config
 from delivery import ALERT, URGENT
 from events import bus, spawn
-from scanner import factcheck, rules, store, tones
+from scanner import factcheck, rules, storm, store, tones
 from scanner.client import ConsoleClient
 
 log = logging.getLogger("jarvis.scanner")
@@ -941,6 +941,8 @@ class ScannerDesk:
         self.summariser = None        # async (incident, urgent) -> dict | None
         self.clip_sender = None       # async (wav path, caption) -> bool
         self.editor = None            # async (message id, text) -> bool
+        self.weather = None           # async () -> [(event, " until 5:00 PM"), ...] from the Weather Service
+        self._last_storm = 0.0
         self.asker = None             # async (messages) -> raw model output
         self._refreshing: set[int] = set()
         self._dirty: set[int] = set()                         # more arrived while a refresh ran
@@ -1056,6 +1058,10 @@ class ScannerDesk:
                 await self._check_airtime(now)
             except Exception:
                 self._log_every("airtime", 3600, logging.WARNING, "scanner: the airtime check failed", exc=True)
+            try:
+                await self._check_storm(now)
+            except Exception:
+                self._log_every("storm", 3600, logging.WARNING, "scanner: the storm check failed", exc=True)
             try:
                 await self._check_doctor(now)
             except Exception:
@@ -3353,6 +3359,137 @@ class ScannerDesk:
             return "faint"
         return ""
 
+    # ------------------------------------------------------------ a storm, across towns
+    # One silent message per storm, edited as it grows (his one-message rule).
+    # It never sounds and never replaces a call's own message; scanner/storm.py
+    # says what was measured and why three towns.
+    STORM_KEY = "scanner:storm"
+    STORM_TRIES = 3
+
+    def _storm(self) -> dict:
+        try:
+            import volatile
+            return dict((volatile.get(self.STORM_KEY) or {}).get("value") or {})
+        except Exception:
+            log.debug("storm state unreadable", exc_info=True)
+            return {}
+
+    async def _in_force(self) -> list[tuple[str, str]]:
+        """The Weather Service's storm alerts for his home; [] when it can't be asked."""
+        try:
+            if self.weather is not None:
+                got = await self.weather()
+            else:
+                import nws
+                got = await nws.in_force()
+            return [(e, u) for e, u in got if storm.WEATHER.search(e)]
+        except Exception:
+            log.debug("no weather for the storm line", exc_info=True)
+            return []
+
+    def _home_strain(self, now: float) -> str:
+        """How his own town's radio is doing over the last three hours: far
+        busier than usual, too weak to follow, or both. "" when neither."""
+        home, best, start = home_town().name, None, now - 3 * 3600
+        for name in dict.fromkeys(self._by_freq.values()):
+            lab = rules.parse_label(name)
+            if lab.town and lab.town.name == home:
+                n = store.count_hits(name, start, now)
+                if n >= 40 and (best is None or n > best[1]):
+                    best = (name, n, lab.spoken)
+        if not best:
+            return ""
+        name, n, spoken = best
+        usual = [store.baseline(name, dt.datetime.fromtimestamp(now - 3600 * (k + 0.5)).hour, start, 3600.0)
+                 for k in range(3)]
+        times = n / max(sum(b for b, _d in usual), 1.0)
+        busy = min(d for _b, d in usual) >= 3 and times >= 2
+        kept, good = store.understood(name, start, now)
+        weak = kept >= 40 and good / kept < 0.10
+        if not busy and not weak:
+            return ""
+        lost = (f"only {good} of {'its' if busy else spoken + chr(39) + 's'} last {kept} transmissions {'was' if good == 1 else 'were'} clear "
+                "enough to follow, so there may be calls here I'm missing.")
+        if not busy:
+            return _cap(lost)
+        return f"{spoken} is about {round(times)} times busier than usual" + (f", and {lost}" if weak else ".")
+
+    async def _storm_text(self, towns: dict, first: float, now: float) -> tuple[str, str]:
+        """(the message, what it reports). The second is what decides whether
+        the message has news in it: a count that moved is not news."""
+        damage = storm.damage_line(towns, home_town().name)
+        alerts = list(dict.fromkeys(await self._in_force()))
+        text = f"It sounds like storm damage around you, sir. Reported on the scanner since {_hm(first)}: {damage}."
+        if alerts:
+            text += " In force from the Weather Service: " + storm._and([f"{e}{u}" for e, u in alerts[:3]]) + "."
+        strain = self._home_strain(now)
+        return text + (f" {strain}" if strain else ""), damage + "|" + ",".join(e for e, _u in alerts)
+
+    async def _check_storm(self, now: float) -> str:
+        """Every ten minutes. Returns "told", "edited", "over" or ""."""
+        if not _cfg("storm_watch", True) or now - self._last_storm < 600:
+            return ""
+        self._last_storm = now
+        import volatile
+        st = self._storm()
+        # a storm that is over is not found again in its own old reports
+        since = max(now - storm.WINDOW_S, float(st.get("over") or 0))
+        heard = storm.gather(store.hits_since(since, until=now + 1), rules.TRUST)
+        near = {t: x for t, x in heard.items()
+                if (g := geo.town(t)) is not None and float(g.miles) <= geo.radius_mi()}
+        if not st.get("open"):
+            if len(near) < int(_cfg("storm_min_towns", storm.MIN_TOWNS)):
+                return ""
+            tries = int(st.get("tries") or 0) + 1
+            if tries > self.STORM_TRIES and now - float(st.get("tried") or 0) < storm.WINDOW_S:
+                return ""
+            tries = 1 if tries > self.STORM_TRIES else tries
+            first = min(x["first"] for x in near.values())
+            text, news = await self._storm_text(near, first, now)
+            new = {"open": now, "first": first, "last": max(x["last"] for x in near.values()),
+                   "towns": near, "news": news}
+            if not volatile.put(self.STORM_KEY, new, source="scanner"):
+                return ""                          # claim first: no claim, no message
+            r = await self._deliver(text, ALERT, key=f"scanner-fyi:storm:{int(now)}",
+                                    subject="scanner-fyi: storm damage")
+            if str(r.get("delivered")) not in SENT:
+                volatile.put(self.STORM_KEY, {"tries": tries, "tried": now, "over": st.get("over") or 0}, source="scanner")
+                return ""
+            volatile.put(self.STORM_KEY, {**new, "mid": r.get("message_id")}, source="scanner")
+            log.info("scanner: a storm across %d towns -> %s: %s", len(near), r.get("delivered"), text)
+            return "told"
+        towns = {t: dict(x) for t, x in (st.get("towns") or {}).items()}
+        for t, x in near.items():
+            old = towns.setdefault(t, x)
+            old["kinds"] = list(dict.fromkeys(list(old["kinds"]) + list(x["kinds"])))
+            old["first"], old["last"] = min(old["first"], x["first"]), max(old["last"], x["last"])
+        last = max(x["last"] for x in towns.values())
+        over = now - last > storm.WINDOW_S
+        if over:
+            text = (f"Storm damage around you, sir, reported on the scanner {_hm(float(st['first']))} to {_hm(last)}: "
+                    f"{storm.damage_line(towns, home_town().name)}. Nothing new for six hours.")
+            news = "over"
+        else:
+            text, news = await self._storm_text(towns, float(st["first"]), now)
+        ok, changed = True, bool(st.get("mid")) and news != st.get("news")
+        if changed:
+            try:
+                if self.editor is not None:
+                    ok = await self.editor(int(st["mid"]), text)
+                else:
+                    from remote_telegram import telegram
+                    ok = await telegram.edit_text(int(st["mid"]), text)
+            except Exception:
+                log.warning("scanner: could not update the storm message", exc_info=True)
+                ok = False
+        if over:
+            volatile.put(self.STORM_KEY, {"over": now}, source="scanner")
+            log.info("scanner: the storm is over: %s", text)
+            return "over"
+        volatile.put(self.STORM_KEY, {**st, "towns": towns, "last": last, "news": news if ok else st.get("news")},
+                     source="scanner")
+        return "edited" if ok and changed else ""
+
     # ------------------------------------------------------------ the scan doctor, watched
     async def _pause_doctor(self, now: float) -> bool:
         """Stop the console's scan optimiser while the scanner can't be heard
@@ -3687,6 +3824,10 @@ class ScannerDesk:
                 f". {n} transmission{'s' if n != 1 else ''} in all, busiest {busiest}."
         else:
             line = f"Quiet on the scanner, sir: {n} transmission{'s' if n != 1 else ''} in the last hour, mostly {busiest}."
+        st = self._storm()
+        if st.get("open") and st.get("towns"):
+            line = (f"There's storm damage around you, sir: {storm.damage_line(st['towns'], home_town().name)}. "
+                    + line.replace("Quiet on the scanner, sir: ", "On the scanner: "))
         deaf = self.hearing_now(now)
         if deaf:
             # never "quiet" while deaf: the radio may be busy with calls I can't hear

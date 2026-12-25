@@ -6262,3 +6262,17 @@ in days, and one minute went wrong in four ways. All four are gated by
   download it. `_measure_frames` imported mediapipe BEFORE stubbing matplotlib, so the camera path
   could never have run; fixed. Gated with the real model on a drawn figure of known proportions. Not
   yet run on him, or through the camera in the installed build.
+
+### 2026-12-25, later - a storm is told as a storm
+- `scanner/storm.py` + `ScannerDesk._check_storm` (every 10 min): trees, wires, flooding or power out
+  reported in 3+ DIFFERENT towns in his radius within 6 h -> ONE silent message, edited only when the
+  towns, the kind of damage or the Weather Service's alerts change, closed after 6 h with nothing new.
+  It also says how Framingham Fire's radio is doing (busier than usual, too weak to follow). Asked
+  "what's on the scanner", he leads with it. Config: `scanner.storm_watch`, `scanner.storm_min_towns`.
+- WHY TOWNS AND NOT TRAFFIC: about 8 towns have a busy spell every ordinary day. Storm words by town in
+  6 h: 6 towns on 12-07, 4 on 12-24, never more than 2 on any other of 31 days. Replayed through the
+  real code: two messages, 12-07 13:40 and 12-24 10:30, no others. The threshold was chosen on the
+  same 31 days it was tested on, with only two storms in them.
+- TRIED AND NOT SHIPPED: cleaning up the audio before Parakeet (band-pass, tilt, two log-MMSE strengths,
+  mixes). 45 clear Framingham clips with real channel noise added: word error 77% as it is and 77-92%
+  with cleanup at 6 dB; 92% and 89-98% at 1 dB. No method was clearly better; band-pass was much worse.
