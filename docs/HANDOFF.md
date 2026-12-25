@@ -6303,6 +6303,9 @@ in days, and one minute went wrong in four ways. All four are gated by
 - STEPS ARE COUNTED TWICE. Shortcuts adds the iPhone's steps to the watch's: 35,632 sent for 12-24, 19,761
   in the Health app; 5,173 against 3,574 on 12-25. Fixed on the phone, not here: a "Source is <his Apple
   Watch>" filter on the Steps lookup, added by hand (the name is his, so the generated file has none).
+- CHECKED AGAINST HIS HEALTH APP (Claude on his Mac read it, 14:53): HRV 106/128/145, breathing 12.7/13.3,
+  oxygen 96.6/96.4, resting 59/58, sleep 8 h 3 all match. Steps match exactly since the filter (19,761).
+  ACTIVE CALORIES DID NOT: 834 sent for 12-24 against 475, 168 against 139. The same filter is needed there.
 - WHAT HE HEARD WAS WRONG TOO: "what does my watch say" gave three readings of eight, numbers came out as
   145.861, and a night that ended more than six hours before the phone sent it was "I don't have a recent
   sleep reading". Now all eight, rounded; once-a-day values are judged by their DAY, not by three hours;

@@ -522,6 +522,9 @@ def aloud() -> None:
           and rows.get((d2.date().isoformat(), "resting_heart_rate")) == 61
           and abs(rows.get((d1.date().isoformat(), "hrv"), 0) - 127.99) < 0.01
           and rows.get((mid.date().isoformat(), "resting_heart_rate")) == 58, rows)
+    H.ingest_shortcut(f"JARVIS-HEALTH 2\nsent={sent}\npart=hrv\n#hrv\n{f(d1)};99\n{f(mid)};140\nend")
+    kept = con.execute("SELECT value FROM health_daily WHERE metric='hrv' AND day=?", (d1.date().isoformat(),)).fetchone()
+    check("...but a day that already has its morning value keeps it", kept and abs(kept[0] - 127.99) < 0.01, kept)
     con.execute("DELETE FROM health_daily WHERE metric='sleep_hours'")
     con.commit()
     con.close()

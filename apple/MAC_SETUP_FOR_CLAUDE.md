@@ -81,10 +81,11 @@ Wait about a minute for iCloud to bring the Shortcut to the phone, then:
    for permissions one after another. Tap **Allow** each time, and on the Health
    screen tap **Turn On All**, then **Allow**. It may also ask about Calendar and
    Files. Allow both. Running it by hand also sends the first readings.
-2. **Count only the watch's steps.** Shortcuts adds the iPhone's steps to the watch's
-   (35,632 sent for a day the Health app calls 19,761). In JARVIS Health, find the
-   Find Health Samples action whose Type is **Steps** and add the filter **Source**
-   *is* his Apple Watch, matching **All** filters. The watch's name is personal to
+2. **Count only the watch.** Shortcuts adds up every source that recorded the same
+   steps and calories (35,632 steps sent for a day the Health app calls 19,761; 834
+   calories against 475). In JARVIS Health, find the two Find Health Samples actions
+   whose Types are **Steps** and **Active Calories**, and to each add the filter
+   **Source** *is* his Apple Watch, matching **All** filters. The watch's name is personal to
    him, so the file can't carry it: this is redone after every reinstall.
 3. **Make it automatic.** In the Shortcuts app, go to **Automation → + (top
    right) → App**, then:

@@ -332,8 +332,11 @@ def readings_from(parsed: dict, now=None) -> list[tuple[str, float, float]]:
 
 def _keep_history(parsed: dict) -> int:
     """The phone sends the last two or three days of the once-a-day averages, not
-    only today's. The earlier days go to the daily record, so his own normal is
-    known sooner and a day he never opened Messages is not a hole in it."""
+    only today's. An earlier day with nothing kept is filled in, so his own normal is
+    known sooner and a day he never opened Messages is not a hole in it. A day that
+    HAS a value keeps it: today's is taken in the morning, when variability is mostly
+    the night's (his 12-24: about 140 asleep, about 100 by day), and a normal rebuilt
+    from whole days would not be the same measurement."""
     import body
     import datetime as dt
     sent = parsed.get("sent") or dt.datetime.now()
@@ -344,7 +347,8 @@ def _keep_history(parsed: dict) -> int:
         _spoken, _unit, lo, hi = METRICS[name]
         for w, v in _buckets(rows):
             v = _normalise(name, v)
-            if w.date() < sent.date() and v > 0 and lo <= v <= hi:
+            if (w.date() < sent.date() and v > 0 and lo <= v <= hi
+                    and body.today_value(name, w.date().isoformat()) is None):
                 body.record(name, v, (dt.datetime.combine(w.date(), dt.time(12))).timestamp())
                 kept += 1
     return kept
