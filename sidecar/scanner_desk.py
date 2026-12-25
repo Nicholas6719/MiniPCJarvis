@@ -943,6 +943,8 @@ class ScannerDesk:
         self.editor = None            # async (message id, text) -> bool
         self.weather = None           # async () -> [(event, " until 5:00 PM"), ...] from the Weather Service
         self._last_storm = 0.0
+        self._peaks: dict[str, tuple[float, list]] = {}      # channel -> (day, each past day's counts)
+        self._routine: dict[tuple[str, float, int], bool] = {}
         self.asker = None             # async (messages) -> raw model output
         self._refreshing: set[int] = set()
         self._dirty: set[int] = set()                         # more arrived while a refresh ran
@@ -1302,7 +1304,8 @@ class ScannerDesk:
                     fields.update(hits=max(int(inc["hits"] or 0), n),
                                   summary=self._burst_summary(n, base, days, window))
                 store.update_incident(inc["id"], fields)
-                if inc["burst"] and not inc["types"] and not inc["tier"] and self._burst_worth_sending(n, days):
+                if inc["burst"] and not inc["types"] and not inc["tier"] and self._burst_worth_sending(n, days) \
+                        and n > self._burst_bar(name, now, window):
                     # a stored spell that has grown into a truly unusual one
                     self._spawn_task(self._consider(inc["id"], row, ""), name=f"scanner-consider-{inc['id']}")
                 return
@@ -1329,8 +1332,67 @@ class ScannerDesk:
             log.info("scanner: #%d stored for the briefs, not sent - %d transmissions is an ordinary busy spell "
                      "(sent from %d)", iid, n, int(_cfg("burst_send_min", 15)))
             return
+        if iid and n <= (bar := self._burst_bar(name, now, window)):
+            log.info("scanner: #%d stored for the briefs, not sent - %d transmissions, and %s has reached %d on "
+                     "ordinary days", iid, n, name, bar)
+            return
         if iid:
             self._spawn_task(self._consider(iid, row, ""), name=f"scanner-consider-{iid}")
+
+    # WHAT IS UNUSUAL IS LEARNED FROM THE CHANNEL ITSELF (2026-12-25). In 31 days
+    # 109 "Framingham Fire is unusually busy" lines reached him. The bar was a
+    # fixed 15 in ten minutes; the channel's busiest ten minutes of an ordinary
+    # day hold about 26. And at 8:19 every morning, 31 days of 31, the fire
+    # department tests its radios ("Portable radio test... zero four okay"):
+    # half of those tests were reported to him as unusual.
+    BURST_DAYS = 14
+    BURST_ROUTINE_S = 1200.0      # the same time of day, give or take
+    BURST_ROUTINE_SHARE = 0.5     # of the days: this is something they do, not something that happened
+
+    def _burst_bar(self, name: str, now: float, window: float) -> int:
+        """The count a spell must PASS to be sent: what this channel reached on
+        all but its two or three busiest days of the last two weeks - and,
+        at a time of day when it is busy most days, a quarter more than it has
+        ever been then. 0 (no opinion) until a week of history."""
+        today = dt.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        got = self._peaks.get(name)
+        if not got or got[0] != today.timestamp():
+            days = []
+            for k in range(1, self.BURST_DAYS + 1):
+                a = today - dt.timedelta(days=k)
+                times = store.hit_times(name, a.timestamp() - window, (a + dt.timedelta(days=1)).timestamp())
+                j, counts = 0, []
+                for i, t in enumerate(times):
+                    while times[j] < t - window:
+                        j += 1
+                    if t >= a.timestamp():
+                        counts.append((t - a.timestamp(), i - j + 1))
+                if counts:
+                    days.append(counts)
+            got = self._peaks[name] = (today.timestamp(), days)
+        days = got[1]
+        if len(days) < 7:
+            return 0
+        at = now - today.timestamp()
+        then = [max((n for t, n in d if abs(t - at) <= self.BURST_ROUTINE_S), default=0) for d in days]
+        floor = int(_cfg("burst_send_min", 15))
+        routine = sum(n >= floor for n in then) >= self.BURST_ROUTINE_SHARE * len(days)
+        # the day's peaks, without the part of the day that is always busy: a
+        # radio test every morning must not set the bar for a fire at night
+        peaks = sorted(max((n for t, n in d if not self._routine_at(name, days, t, floor)), default=0) for d in days)
+        bar = peaks[int(0.8 * (len(peaks) - 1))]
+        return max(bar, int(1.25 * max(then))) if routine else bar
+
+    def _routine_at(self, name: str, days: list, t: float, floor: int) -> bool:
+        slot = int(t // 600)
+        key = (name, self._peaks[name][0], slot)
+        if key not in self._routine:
+            mid = slot * 600 + 300
+            busy = sum(any(n >= floor and abs(x - mid) <= self.BURST_ROUTINE_S for x, n in d) for d in days)
+            if len(self._routine) > 4000:
+                self._routine.clear()
+            self._routine[key] = busy >= self.BURST_ROUTINE_SHARE * len(days)
+        return self._routine[key]
 
     @staticmethod
     def _burst_worth_sending(n: int, days: int) -> bool:
@@ -1971,6 +2033,29 @@ class ScannerDesk:
     def _stems(text: str) -> set[str]:
         return {factcheck._stem(w) for w in factcheck._words(text or "") if len(w) >= 4}
 
+    # the words a summary is built with, whatever happened
+    TELLING = ("call called incident medical emergency alarm sent send dispatched responding responded respond "
+               "response requested assigned units unit engine ladder ambulance rescue tower squad crews with also "
+               "street road avenue lane drive reported report scene "
+               "three four five seven eight nine eleven twelve thirteen fourteen fifteen")
+
+    PLACES = ("garage basement hallway floor roof attic kitchen apartment building school hotel church hospital "
+              "station platform tracks river pond lake woods highway ramp bridge tunnel store restaurant plaza")
+
+    @classmethod
+    def fresh_words(cls, summary: str, known: str) -> list[str]:
+        """What a summary says that is not `known`; [] when it is only the
+        same facts again. Three new words are news. So is ONE new number or
+        name: "mile 116.8", "152 Bradford" and "Apartment 147" are where to
+        go, and the rules had not read any of the three as an address."""
+        old, fresh = cls._stems(known), cls._stems(summary) - cls._stems(known)
+        numbers = set(re.findall(r"\d+(?:\.\d+)?", summary or "")) - set(re.findall(r"\d+(?:\.\d+)?", known or ""))
+        where = [n for n in numbers if len(n) >= 2]
+        where += [w for w in fresh & cls._stems(cls.PLACES)]
+        for m in re.finditer(r"(?<=[a-z0-9,] )[A-Z][a-z]{2,}\b", summary or ""):
+            where += [w for w in cls._stems(m.group(0)) if w not in old]
+        return sorted(fresh | set(where)) if where or len(fresh) >= 3 else []
+
     def news(self, old: dict, inc: dict) -> str:
         """What is new about this call since his phone was last told, in
         plain words - "" when nothing is. A summary that only says the same
@@ -1990,14 +2075,21 @@ class ScannerDesk:
                 lines.append(f"Now {now_['label']}.")
         if now_["address"] and now_["address"] != old.get("address") and not named:
             lines.append(f"Location: {rules.spoken_address(now_['address'])}.")
-        fresh = len(self._stems(now_["summary"]) - self._stems(old.get("summary") or "")
-                    - self._stems(" ".join(old.get("details") or []) + " " + " ".join(old.get("units") or [])))
+        # ...and THE SAME FACTS IN A SENTENCE ARE NOT NEWS. "Sent Engine 5 and
+        # Engine 3" was followed two minutes later, with a sound, by "sent
+        # Engine 5 and Engine 3 to a fire alarm at 39 Frederick Street"
+        # (2026-12-21): what the call is, where, and who went are known already.
+        known = " ".join(str(x) for x in (
+            old.get("summary") or "", *(old.get("details") or []), *(old.get("units") or []), old.get("label") or "",
+            now_["label"], old.get("address") or "", rules.spoken_address(old.get("address") or ""),
+            rules.parse_label(inc.get("channel") or "").spoken, inc.get("town") or "", self.TELLING))
+        retold = bool(self.fresh_words(now_["summary"], known))
         facts = [d for d in now_["details"] if d not in (old.get("details") or []) and d != "units on scene"]
         units = [u for u in now_["units"] if u not in (old.get("units") or [])]
         # A re-told summary must bring three new words, not two (a rewording
-        # passed at two), and nothing is re-told about a call already over:
+        # passed at two) or one new name or number, and nothing is re-told about a call already over:
         # #1773 said "the traffic says it is over", then re-summarised the crash.
-        if now_["summary"] and old.get("summary") and fresh >= 3 and not old.get("over"):
+        if now_["summary"] and old.get("summary") and retold and not old.get("over"):
             lines.append(self.told(inc))
         else:
             if facts:

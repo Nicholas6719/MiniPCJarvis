@@ -1,4 +1,5 @@
-"""A storm is told once, from reports in different towns (2026-12-25).
+"""A storm is told once, from reports in different towns; and "unusually busy"
+means unusual for that channel (2026-12-25).
 
 On 2026-12-24 wires were down in seven towns and he was told twice that
 "Framingham Fire is unusually busy". Replayed on 31 real days, the rule gated
@@ -140,10 +141,56 @@ def strain() -> None:
     check("...and so is a busy day, against its own history", "times busier than usual" in got and "only 2 of its last 60" in got, got)
 
 
+async def unusual() -> None:
+    print("\n-- unusual is learned from the channel itself --")
+    import datetime as dt
+    name, sent = "Tstvlle FD", []
+    midnight = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def spell(day, hour, minute, n):
+        a = (midnight - dt.timedelta(days=day)).timestamp() + hour * 3600 + minute * 60
+        for i in range(n):
+            hit(a + i * 500 / n, "Framingham", "", name=name)
+        return a + 501
+    for day in range(1, 13):
+        spell(day, 8, 19, 30 + day % 3)                     # the radio test, every morning
+        spell(day, 10 + day, 0, 20 + day % 4)               # an ordinary busy spell, never at the same hour
+    d = SD.ScannerDesk()
+    noon = midnight.timestamp() + 12 * 3600
+    bar = d._burst_bar(name, noon, 600.0)
+    check("the bar is its ordinary busiest ten minutes, not the radio test", 20 <= bar <= 23, bar)
+    check("at 8:20 it takes more than the radio test", d._burst_bar(name, midnight.timestamp() + 8 * 3600 + 1500, 600.0) >= 40)
+    check("a channel without a week of history has no opinion", SD.ScannerDesk()._burst_bar("New FD", noon, 600.0) == 0)
+
+    async def consider(iid, row, text):
+        sent.append(iid)
+    d._consider = consider
+    d._spawn_task = lambda co, name="": asyncio.ensure_future(co)
+    row = {"name": name, "town": "Framingham", "agency": "FD"}
+
+    async def at(hour, minute, n):
+        S._write("DELETE FROM scanner_incidents WHERE channel=?", (name,))
+        S._write("DELETE FROM scanner_hits WHERE name=? AND ts >= ?", (name, midnight.timestamp()))
+        sent.clear()
+        d._baselines.clear()
+        await d._check_burst(row, spell(0, hour, minute, n))
+        await asyncio.sleep(0)
+        return len(sent), len([i for i in S.incidents_since(0) if i["channel"] == name])
+    got = await at(8, 19, 32)
+    check("this morning's radio test is kept, not sent", got == (0, 1), got)
+    got = await at(14, 0, 21)
+    check("an ordinary busy afternoon is kept, not sent", got == (0, 1), got)
+    got = await at(14, 0, 45)
+    check("a spell past anything ordinary is sent", got == (1, 1), got)
+    got = await at(8, 19, 70)
+    check("...even at the hour of the radio test", got == (1, 1), got)
+
+
 async def main() -> int:
     reading()
     await watching()
     strain()
+    await unusual()
     print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 

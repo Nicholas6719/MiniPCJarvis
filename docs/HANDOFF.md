@@ -6276,3 +6276,16 @@ in days, and one minute went wrong in four ways. All four are gated by
 - TRIED AND NOT SHIPPED: cleaning up the audio before Parakeet (band-pass, tilt, two log-MMSE strengths,
   mixes). 45 clear Framingham clips with real channel noise added: word error 77% as it is and 77-92%
   with cleanup at 6 dB; 92% and 89-98% at 1 dB. No method was clearly better; band-pass was much worse.
+- "UNUSUALLY BUSY" IS NOW LEARNED PER CHANNEL (`_burst_bar`). 109 such lines in 31 days: the bar was a fixed
+  15 in ten minutes, and an ordinary day of Framingham Fire peaks around 26. Worse, the fire department
+  tests its radios around 8:20 EVERY morning (31 of 31 days, 12-46 transmissions) and about half of those
+  tests were reported as unusual. A spell must now pass what the channel reaches on all but its two or
+  three busiest days of the last 14, and 25% more than ever seen at a time of day that is busy on half
+  the days. Under a week of history: the old rule. Stored and counted in the briefs as before. Replay
+  12-02 to 12-25: 84 spells over the old bar, 12 over the new one, no radio tests.
+- AN UPDATE MUST SAY SOMETHING NEW (`fresh_words`). A re-told summary is judged against all he was told
+  (kind, place, units, facts, the words every summary is built with). Three new words are news; so is one
+  new name, number or kind of place. Approximated on his real messages: 26 of 49 re-tellings were the
+  same facts again. New units are still sent, and still sound: emergency mode is his (2026-11-13).
+- OPEN, HIS CHOICE: the sounding "Still to do" follow-up has gone out after all 97 reminders since 11-07;
+  two were ever marked done (11-10, 11-24). Not changed: he asked for it and asked for the sound.

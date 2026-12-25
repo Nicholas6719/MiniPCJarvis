@@ -387,6 +387,30 @@ def measuring() -> None:
     check("an empty room measures nobody", B._measure_frames(Cam(np.full((H, W, 3), 200, np.uint8)), 180.0, 1.0) is None)
 
 
+def retelling() -> None:
+    print("\n-- the same facts in a sentence are not an update --")
+    d = SD.ScannerDesk()
+    old = {"label": "a fire alarm", "address": "39 Frederick St", "details": [], "units": ["Engine 5", "Engine 3"],
+           "summary": "Framingham Fire is at a fire alarm."}
+
+    def inc(summary, **more):
+        return {"id": 1, "label": "a fire alarm", "address": "39 Frederick St", "details": [], "units": ["Engine 5", "Engine 3"],
+                "tier": "fyi", "channel": FD, "town": "Framingham", "types": ["fire_alarm"], "said": [{"text": summary, "ts": time.time()}],
+                "summary": summary, "status": "active", **more}
+    for s in ("Framingham Fire sent Engine 5 and Engine 3 to a fire alarm at 39 Frederick Street.",
+              "Fire alarm at 39 Frederick St. Engine five and Engine three responding.",
+              "Engine 3 and Engine 5 were dispatched to the alarm at 39 Frederick Street."):
+        check(f"no news: {s[:52]!r}", d.news(old, inc(s)) == "", d.news(old, inc(s)))
+    for s in ("Fire alarm at 39 Frederick St, possibly a fire on the second floor hallway.",
+              "Fire alarm at 39 Frederick St, box 5324.",
+              "Engine 5 is at a fire alarm near the Bradford building.",
+              "Fire alarm at 39 Frederick St, the garage.",
+              "A caller says smoke and a burning smell upstairs."):
+        check(f"news: {s[:55]!r}", bool(d.news(old, inc(s))), d.news(old, inc(s)))
+    got = d.news(old, inc(old["summary"], units=["Engine 5", "Engine 3", "Ladder 3"]))
+    check("another engine is still told", "also sent Ladder 3" in got, got)
+
+
 def the_rest() -> None:
     print("\n-- the wake, the recogniser, the nights --")
     orch = (ROOT / "orchestrator.py").read_text(encoding="utf-8")
@@ -424,6 +448,7 @@ async def main() -> int:
     await lockout_path()
     await airtime()
     the_rest()
+    retelling()
     measuring()
     await the_checkup()
     print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")

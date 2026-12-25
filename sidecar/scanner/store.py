@@ -246,6 +246,12 @@ def count_hits(name: str, since: float, until: float | None = None) -> int:
     return int(r[0][0]) if r else 0
 
 
+def hit_times(name: str, since: float, until: float) -> list[float]:
+    """When each transmission on one channel began, in order."""
+    return [float(r[0]) for r in _rows("SELECT ts FROM scanner_hits WHERE name=? AND ts >= ? AND ts < ? ORDER BY ts",
+                                       (name, float(since), float(until)))]
+
+
 def baseline(name: str, hour: int, before: float, window_s: float, days: int = 14) -> tuple[float, int]:
     """(transmissions per window, days observed) on this channel at this hour
     of the day over the last `days` days, counting only days the desk was
