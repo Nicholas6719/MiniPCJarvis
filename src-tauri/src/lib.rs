@@ -1,7 +1,7 @@
 mod credentials;
 mod sidecar;
 
-use sidecar::{Sidecar, SidecarInfo};
+use sidecar::{memory_load, supervisor_log, wedged_after, Sidecar, SidecarInfo};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
@@ -231,8 +231,8 @@ pub fn run() {
             // missed health check can just be a slow moment (a model loading, a
             // long turn), so it takes three in a row — about a minute — before
             // we call it wedged and rebuild it.
+            // On a machine out of memory it takes nine (see wedged_after).
             let mut missed_health = 0u8;
-            const WEDGED_AFTER: u8 = 3;
             loop {
                 tokio::time::sleep(Duration::from_secs(20)).await;
                 if sc3.is_alive() {
@@ -241,6 +241,11 @@ pub fn run() {
                     // loop left him with a silent assistant for forty minutes
                     // and a supervisor that was perfectly happy about it.
                     if sc3.is_responding().await {
+                        if missed_health > 0 {
+                            supervisor_log(&format!(
+                                "sidecar answered again after {missed_health} missed checks"
+                            ));
+                        }
                         missed_health = 0;
                         // Alive is not the same as equipped either: a restart we
                         // did not perform (or one past the give-up budget below)
@@ -249,16 +254,20 @@ pub fn run() {
                         continue;
                     }
                     missed_health = missed_health.saturating_add(1);
-                    if missed_health < WEDGED_AFTER {
-                        eprintln!(
-                            "[jarvis] sidecar not answering ({missed_health}/{WEDGED_AFTER})"
-                        );
+                    let load = memory_load();
+                    let patience = wedged_after(load);
+                    if missed_health < patience {
+                        supervisor_log(&format!(
+                            "sidecar not answering ({missed_health}/{patience}, memory {load}% full)"
+                        ));
                         continue;
                     }
                     // Fall through to the restart path below: restart() already
                     // stop()s the whole process tree first, so a wedged sidecar
                     // is torn down and rebuilt exactly like a dead one.
-                    eprintln!("[jarvis] sidecar is wedged — rebuilding it");
+                    supervisor_log(&format!(
+                        "sidecar is wedged (memory {load}% full) - rebuilding it"
+                    ));
                 }
                 missed_health = 0;
                 recent_restarts.retain(|t| t.elapsed() < Duration::from_secs(600));
@@ -271,13 +280,13 @@ pub fn run() {
                     // rewritten to prevent, one level up.
                     let wait = 600u64.saturating_sub(
                         recent_restarts.iter().map(|t| t.elapsed().as_secs()).max().unwrap_or(0));
-                    eprintln!(
-                        "[jarvis] sidecar has died {} times in ten minutes — not restarting \
-                         it again for about {}s; check %APPDATA%\\JARVIS\\logs\\sidecar.log",
-                        recent_restarts.len(), wait);
+                    supervisor_log(&format!(
+                        "sidecar has died {} times in ten minutes - not restarting \
+                         it again for about {}s; check sidecar.log",
+                        recent_restarts.len(), wait));
                     continue;
                 }
-                eprintln!("[jarvis] sidecar died — restarting");
+                supervisor_log("sidecar is down - restarting it");
                 if sc3.restart().is_ok() {
                     recent_restarts.push(std::time::Instant::now());
                     if sc3.wait_healthy(Duration::from_secs(180)).await {

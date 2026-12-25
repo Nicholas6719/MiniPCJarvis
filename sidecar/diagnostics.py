@@ -57,6 +57,12 @@ async def run_diagnostics() -> list[dict]:
         loaded = getattr(tts.piper, "_voice", None) is not None
         available = (VOICES_DIR / f"{voice}.onnx").exists()
         engine = "Piper"
+    elif tts._active() is tts.pocket:
+        # it reported the voice he does not use: "george (Kokoro, loads on first
+        # use)" on every check while Pocket was up and speaking (2026-12-25)
+        loaded = tts.pocket.running
+        available = tts.pocket.installed()
+        engine = "Pocket"
     else:
         from audio.tts import KOKORO_DIR
         loaded = getattr(tts.kokoro, "_k", None) is not None
@@ -158,7 +164,7 @@ async def run_diagnostics() -> list[dict]:
             f"last search returned nothing ({last.get('provider') or 'all providers blocked'})"
             + (" — add a Brave Search API key in Settings" if not secrets.get("brave_api_key") else ""))
     elif (last.get("ts") and last.get("results")
-          and last.get("provider") and "brave" not in str(last.get("provider"))):
+          and str(last.get("provider") or "").lower() == "wikipedia"):
         add("Web Search", "warn",
             f"limited — {last.get('provider')} only (general web search is bot-blocked). "
             "No current prices or availability. Add a Brave Search API key in Settings.")
@@ -167,9 +173,9 @@ async def run_diagnostics() -> list[dict]:
     elif secrets.get("brave_api_key"):
         add("Web Search", "ok", "Brave Search API key configured (untested this session)")
     elif brave_web.available:
-        add("Web Search", "warn",
-            "no API key — keyless search is bot-blocked by DuckDuckGo and Brave Search; "
-            "Wikipedia only. Add a Brave Search API key in Settings.")
+        # it said "bot-blocked, Wikipedia only" after every restart, the night
+        # DuckDuckGo had just returned nine results: report what is known
+        add("Web Search", "ok", "ready, no key needed (nothing searched since I started)")
     else:
         add("Web Search", "error", "no search provider available — add a Brave Search API key in Settings")
 

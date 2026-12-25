@@ -131,6 +131,7 @@ KINDS: dict[str, Kind] = {k.key: k for k in (
     # not be named as any kind above. Never read from text: the desk gives it.
     Kind("paged_dispatch", "a dispatch", "fire", 3, False),
 )}
+_KIND_ORDER = {k: i for i, k in enumerate(KINDS)}
 PAGED = "paged_dispatch"
 TRAFFIC = {"entrapment", "pedestrian_struck", "rollover", "mva"}
 # A burst on a fire channel is a kind with no words behind it.
@@ -329,6 +330,9 @@ _TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "sev
          "eighty": 80, "ninety": 90}
 
 
+_NUMBER_WORDS = set(_ONES) | set(_TEENS) | set(_TENS) | {"hundred"}
+
+
 def _spoken_number(words: list[str]) -> tuple[int | None, int]:
     """'four ninety five' -> (495, 3), 'one twenty six' -> (126, 3),
     'one hundred twenty six' -> (126, 4), 'twenty seven' -> (27, 2), 'nine' -> (9, 1)."""
@@ -448,15 +452,43 @@ def _title(words: list[str]) -> str:
     return " ".join(w[:1].upper() + w[1:] for w in words)
 
 
+_COMPASS = {"north", "south", "east", "west"}
+_ABBREV = {"st.", "mt.", "dr.", "ft."}         # "St. Mary's Road": this dot ends no sentence
+# "Seven Hills Road" is a name, not number 7 on Hills Road
+_COUNTED = {"hills", "springs", "oaks", "corners", "mile", "miles", "pines", "elms", "rivers", "acre", "acres"}
+# before a spoken number these make it part of a garbled unit ("And one. Union
+# Street" is Engine 1), so the street is kept and the number is not a house
+_NOT_A_HOUSE = {"and", "an", "a", "en", "or", "route"}
+
+
+def _house_words(name: list[str], before: str) -> tuple[str, list[str]]:
+    """A house number said in words at the front of a street name: 'nine mary'
+    -> ('9', ['mary']). "Medical. Nine Mary Drive" reached his phone as
+    "Medical Nine Mary Drive" (2026-12-22)."""
+    v, used = _spoken_number(name)
+    if v is None or used >= len(name) or name[used] in _COUNTED:
+        return "", name
+    if before.strip(".").isdigit():
+        return "", name                        # "1598 Seven Old Avenue" has its number already
+    if v == 0 or before.strip(".") in _UNIT_WORDS | _NOT_A_HOUSE:
+        return "", name[used:]
+    return str(v), name[used:]
+
+
 def _street_spans(tokens: list[str]) -> list[dict]:
     """Street names (and 'Route 9') found in a token list, in order."""
     spans = []
     i = 0
+    floor = 0              # tokens before this belong to a route already read
     while i < len(tokens):
         tok = tokens[i]
         if tok == "route" and i + 1 < len(tokens) and tokens[i + 1].isdigit():
             end = i + 1
-            d = tokens[end + 1] if end + 1 < len(tokens) and tokens[end + 1] in _DIRS else ""
+            nxt = [t.strip(".") for t in tokens[end + 1:end + 3]] + ["", ""]
+            d = nxt[0] if nxt[0] in _DIRS else ""
+            if nxt[0] in _COMPASS and nxt[1] in _COMPASS:
+                d = nxt[0] + "bound"           # "Route 9 West, North Main Street": the west is the route's
+            floor = end + (2 if d else 1)
             spans.append({"start": i, "end": end + (1 if d else 0), "name": f"Route {tokens[i + 1]}",
                           "key": f"route {tokens[i + 1]}", "dir": d})
             i = end + 1
@@ -464,16 +496,26 @@ def _street_spans(tokens: list[str]) -> list[dict]:
         if tok.rstrip(".") in _SUFFIX and i > 0:
             name: list[str] = []
             j = i - 1
-            while j >= 0 and len(name) < 3:
+            while j >= floor and (len(name) < 3 or (name[0] in _NUMBER_WORDS
+                                                    and tokens[j].strip(".") in _NUMBER_WORDS)):
                 w = tokens[j].strip(".'")
                 if not w.isalpha() or w in _STOP:
                     break
+                if name and tokens[j].endswith(".") and tokens[j] not in _ABBREV:
+                    break                      # "Medical. Carlton Road": the last sentence is not the street
+                if w == "medical" and name and name[0] != "center":
+                    break                      # the dispatcher's word for the call, not a street
                 name.insert(0, w)
                 j -= 1
+            house = ""
+            if name:
+                said = len(name)
+                house, name = _house_words(name, tokens[j] if j >= 0 else "")
+                j += said - len(name)
             if name:
                 suf = _SUFFIX[tok.rstrip(".")]
                 spans.append({"start": j + 1, "end": i, "name": f"{_title(name)} {suf}",
-                              "key": f"{' '.join(name)} {suf.lower()}", "dir": ""})
+                              "key": f"{' '.join(name)} {suf.lower()}", "dir": "", "house": house})
         i += 1
     return spans
 
@@ -520,6 +562,16 @@ def _plate_side(words: list[str], house: str = "") -> bool:
     return any(_PLATE_WORD.match(x) for x in w) or any(re.search(r"\d", x) and x != house for x in w)
 
 
+def _said_twice(tokens: list[str], start: int, end: int) -> bool:
+    """"Medical 32 book street. 32 book street.": a numbered street given twice
+    is an address even when the recogniser wrote it in small letters."""
+    if start < 1 or not re.fullmatch(r"\d{1,5}", tokens[start - 1]):
+        return False
+    want = [t.strip(".") for t in tokens[start - 1:end + 1]]
+    bare = [t.strip(".") for t in tokens]
+    return sum(bare[i:i + len(want)] == want for i in range(len(bare))) >= 2
+
+
 def _believable(span: dict, tokens: list[str], cased: bool, caps: tuple[set[str], set[str]]) -> dict | None:
     """This 'street' as a street, or None. None when it sits inside a
     spelled-out plate. When the transcript has capitals, the words in front
@@ -536,7 +588,7 @@ def _believable(span: dict, tokens: list[str], cased: bool, caps: tuple[set[str]
         return span
     if len("".join(span["key"].split()[:-1])) < 2:
         return None                    # "G Street": a letter the radio dropped a name around
-    if not cased:
+    if not cased or _said_twice(tokens, start, end):
         return span
     anywhere, inner = caps
     name = span["key"].split()[:-1]
@@ -565,9 +617,11 @@ def extract_address(text: str) -> tuple[str, str]:
     for s in spans:
         k = s["start"] - 1
         if k >= 0 and re.fullmatch(r"\d{1,5}[a-z]?", tokens[k]) and not s["name"].startswith("Route"):
-            if k >= 1 and tokens[k - 1] in _UNIT_WORDS:
+            if k >= 1 and (tokens[k - 1] in _UNIT_WORDS or tokens[k - 1] == "route"):
                 continue
             return f"{tokens[k].upper() if tokens[k][-1:].isalpha() else tokens[k]} {s['name']}", s["key"]
+        if s.get("house"):
+            return f"{s['house']} {s['name']}", s["key"]
     for a, b in zip(spans, spans[1:]):
         joint = tokens[a["end"] + 1] if b["start"] - a["end"] == 2 else ""
         if joint in ("and", "&", "at", "near", "by"):
@@ -933,7 +987,9 @@ def read(text: str, channel_town: str = "") -> Reading:
         ts.discard("mva")
     if "missing_child" in ts:
         ts.discard("missing_person")
-    types = sorted(ts, key=lambda k: -KINDS[k].severity)
+    # a tie is broken by the table's order: a set's own order changes from one
+    # run to the next, and so did "a crash" / "wires down" for the same words
+    types = sorted(ts, key=lambda k: (-KINDS[k].severity, _KIND_ORDER[k]))
     r = Reading(types=types)
     if types:
         top = KINDS[types[0]]

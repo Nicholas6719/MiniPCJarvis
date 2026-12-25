@@ -1,0 +1,3 @@
+# cmd.exe misreads LF-only batch files once a long or non-ASCII line shifts its offsets (2026-12-25)
+*.cmd text eol=crlf
+*.bat text eol=crlf

@@ -91,7 +91,24 @@ def _keep_said(said: list[dict]) -> list[dict]:
     dropped, and with it the only words that held the address."""
     if len(said) <= SAID_KEEP:
         return said
+    # chatter goes before anything that names, places or adds to the call
+    chatter = [i for i, s in enumerate(said) if i and s.get("context") and not s.get("ties")]
+    drop = set(chatter[:len(said) - SAID_KEEP])
+    said = [s for i, s in enumerate(said) if i not in drop]
+    if len(said) <= SAID_KEEP:
+        return said
     return [said[0]] + said[-(SAID_KEEP - 1):]
+
+
+def last_about(inc: dict) -> float:
+    """When something was last heard that is ABOUT this call: a line that
+    names its kind, its place or one of its units, or adds a fact. Any words
+    on the channel used to keep a call open, so on 2026-12-22 a medical at 32
+    Book Street stayed open four hours on "Sure." and "Mm-hmm.", took in
+    three other calls, and told him Engine 5, Engine 2 and Ambulance 3 had
+    been sent to it."""
+    ts = [float(s.get("ts") or 0) for s in inc.get("said") or [] if not s.get("context") or s.get("ties")]
+    return max(ts, default=0.0) or float(inc.get("last_ts") or inc.get("first_ts") or 0)
 
 
 def _tally(phrases: list[str]) -> list[str]:
@@ -674,7 +691,23 @@ def call_sources(inc: dict) -> tuple[list[str], list[str]]:
 def checked(text: str, inc: dict) -> str:
     """Only the sentences of `text` that what was heard supports."""
     heard, known = call_sources(inc)
+    if copied(text or "", heard):
+        return ""
     return factcheck.check(text or "", heard, known)[0]
+
+
+def copied(text: str, heard: list[str]) -> bool:
+    """The recogniser's words handed back as a summary. "Medical One and Mel
+    Wayne Avenue. Cleaning hand dialysis. Angular two." reached him as an
+    update (2026-12-23): every word was heard, so the fact check passed it,
+    and it is the raw transcript he never wants. One sentence quoted whole
+    can be the plain truth ("Smoke showing from the roof."); a run of them is
+    not a summary."""
+    words = re.findall(r"[a-z0-9']+", text.lower())
+    if len(words) < 6 or len(re.findall(r"[.!?](?:\s|$)", text.strip())) < 2:
+        return False
+    run = f" {' '.join(words)} "
+    return any(run in f" {' '.join(re.findall(r"[a-z0-9']+", h.lower()))} " for h in heard)
 
 
 def call_prompt(template: str, inc: dict) -> str:
@@ -889,6 +922,8 @@ class ScannerDesk:
         self._board_fails = 0
         self._by_freq: dict[int, str] = {}
         self._by_freq_ts = 0.0
+        self._junk: dict[int, float] = {}     # frequencies holding the scanner with nothing to hear
+        self._last_airtime = 0.0
         self._refiled = False
         self._worker = None
         self.stats = Counter()
@@ -1017,6 +1052,10 @@ class ScannerDesk:
                 await self._check_hearing(now)
             except Exception:
                 self._log_every("hearing", 3600, logging.WARNING, "scanner: the hearing check failed", exc=True)
+            try:
+                await self._check_airtime(now)
+            except Exception:
+                self._log_every("airtime", 3600, logging.WARNING, "scanner: the airtime check failed", exc=True)
             try:
                 await self._check_doctor(now)
             except Exception:
@@ -1177,6 +1216,8 @@ class ScannerDesk:
                 except (TypeError, ValueError):
                     conf = rules.asr_confidence(text, row["duration"], row["quality"])
                 await self.on_text(row, text, conf, annotate=False)
+            elif freq_key(row["freq"]) in self._junk:
+                self.stats["junk_skipped"] += 1
             elif _cfg("transcribe", True) and row["audio_path"] and rules.transcribable(row["quality"]):
                 self._enqueue(row)
         if moved:
@@ -1241,10 +1282,14 @@ class ScannerDesk:
             # and their messages spent the hour's room.
             same_channel = (inc["channel"] == name and inc["status"] == "active"
                             and now - float(inc["last_ts"] or 0) <= 1800
+                            # ...while it is still being spoken of: traffic alone held
+                            # the 12-11 fire open for four hours
+                            and (not inc["types"] or now - last_about(inc) <= 3600)
                             and (inc["burst"] or int(inc["severity"] or 0)
                                  >= rules.KINDS["fire_response"].severity))
             if (inc["burst"] and not inc["types"]) or same_channel or (
                     inc["family"] in ("fire", "ems") and inc["status"] == "active"
+                    and now - last_about(inc) <= 7200
                     and int(inc["severity"] or 0) >= rules.KINDS["structure_fire"].severity):
                 fields = {"last_ts": now, "burst": 1}
                 if inc["burst"] and not inc["types"]:
@@ -1554,6 +1599,8 @@ class ScannerDesk:
                 continue                        # two different places
             if inc["status"] == "over":
                 continue                        # a finished incident takes only its own street back
+            if inc["burst"] and not inc["types"] and now - float(inc["first_ts"]) > self.SHORT_CALL_S:
+                continue                        # words now do not say what the traffic was hours ago
             if reading.family and (inc["family"] == reading.family
                                    or (inc["burst"] and not inc["types"] and reading.family in ("fire", "ems"))):
                 if self._separate_call(inc, reading, text, now):
@@ -1656,15 +1703,22 @@ class ScannerDesk:
         Only crashes and police calls: a fire is long, and "another report of
         heavy smoke" is the same fire getting worse, not a second one."""
         if inc.get("family") not in ("traffic", "police", "ems"):
-            return False                 # medical calls are short too; fires are not
+            # a fire is long; an alarm, an odor or wires down is over in minutes
+            # (57 Kendall St's alarm took in ambulances sent 101 minutes later)
+            return bool(inc.get("types")) and not reading.danger \
+                and int(inc.get("severity") or 0) < rules.KINDS["structure_fire"].severity \
+                and now - last_about(inc) > self.SHORT_CALL_S
         if reading.types and self._ANOTHER.search(text or ""):
             return True
-        return now - float(inc["last_ts"]) > self.SHORT_CALL_S
+        return now - last_about(inc) > self.SHORT_CALL_S
 
     # A transmission with no call in it joins the open call on its channel
     # only while that call is this fresh (Wellesley PD's follow-ups on a
     # crash came 12 minutes after it).
     CONTEXT_WINDOW_S = 900.0
+    # Units named without a word about the call are its units only this soon
+    # after it was last spoken of; later they are the next call's.
+    UNITS_WINDOW_S = 600.0
     # facts that describe a unit, not a call
     _STATUS_ONLY = frozenset({"units on scene", "mutual aid", "police requested"})
 
@@ -1702,8 +1756,24 @@ class ScannerDesk:
         substance = [f for f in facts if f not in self._STATUS_ONLY]
         if not fire_or_ems and not substance and not same_street:
             return None
+        if inc.get("types"):
+            quiet = now - last_about(inc)
+            if quiet > self.CONTEXT_WINDOW_S and not same_street:
+                return None                    # nothing about it for a quarter of an hour: these words are not either
+            if reading.street and inc.get("street") and not same_street and re.match(r"\d", reading.address or ""):
+                return None                    # a numbered address somewhere else is another call
+            known_unit = bool(set(reading.units) & set(inc.get("units") or []))
+            if reading.units and not known_unit and not substance and not same_street and quiet > self.UNITS_WINDOW_S:
+                return None
+        else:
+            known_unit = False
+        ties = bool(substance or same_street or known_unit)
+        if not ties and not reading.units and not reading.address and len((text or "").split()) < 4:
+            return None                        # "Mm-hmm." says nothing about anything
         said_row = {"ts": row["ts"], "text": text[:SAID_TEXT_MAX], "hit": row["id"], "channel": name, "max": SAID_TEXT_MAX,
                     "conf": round(float(conf), 2), "context": True}
+        if ties:
+            said_row["ties"] = True
         fields: dict = {"last_ts": max(float(inc["last_ts"]), now), "hits": int(inc["hits"] or 0) + 1,
                         "said": _keep_said(inc["said"] + [said_row]),
                         "details": _union(inc.get("details") or [], facts, 8),
@@ -1902,9 +1972,17 @@ class ScannerDesk:
         did not have, or the rules must have heard a new fact, unit or place."""
         now_ = self._snapshot(inc)
         lines: list[str] = []
+        named = False
         if now_["label"] and now_["label"] != old.get("label") and (inc.get("tier") or FYI) == FYI:
-            lines.append(f"Now {now_['label']}.")
-        if now_["address"] and now_["address"] != old.get("address"):
+            if str(old.get("label") or "").startswith("unusual activity"):
+                # "Now a medical call." after "unusually busy" (2026-12-22) said
+                # neither what it was about nor where
+                at = _place(now_["address"])
+                named = bool(at)
+                lines.append(f"The traffic is for {now_['label']}{at}.")
+            else:
+                lines.append(f"Now {now_['label']}.")
+        if now_["address"] and now_["address"] != old.get("address") and not named:
             lines.append(f"Location: {rules.spoken_address(now_['address'])}.")
         fresh = len(self._stems(now_["summary"]) - self._stems(old.get("summary") or "")
                     - self._stems(" ".join(old.get("details") or []) + " " + " ".join(old.get("units") or [])))
@@ -3167,6 +3245,113 @@ class ScannerDesk:
             return "back"
         return ""
 
+    # ------------------------------------------------------------ what is using up the scanner
+    # A SCANNER HEARS ONE THING AT A TIME. At 02:22 on 2026-12-23 a signal on
+    # 152.6 MHz came on the air and stayed. It is on no channel of his; the
+    # scanner's own Close Call feature found it and kept going back - 7,970
+    # stops and 39 hours in two and a half days, with not one real sentence.
+    # Every other channel lost two thirds of its traffic, Framingham Fire was
+    # caught in half-second scraps, and the Christmas Eve storm went by without
+    # a word he could be told. Every health check said the scanner was working,
+    # and it was: it was listening to that.
+    HOG_WINDOW_S = 7200.0
+    HOG_SHARE = 0.25              # of all the time in the window
+    HOG_MIN_HITS = 60
+    HOG_WORDED = 0.02             # at most this share understood: nobody is talking on it
+    HOG_LOCKS_A_DAY = 3
+    # ...and the damage itself, whatever the cause: a channel of his own town
+    # that was clear enough to follow last week and is not today.
+    FAINT_WINDOW_S = 3 * 3600.0
+    FAINT_MIN_HITS = 80
+    FAINT_NORM = 0.10             # a channel normally below this never was readable (digital)
+    FAINT_DROP = 0.25             # of its own norm
+    AIRTIME_KEY = "scanner:airtime"
+
+    def _hogs(self, now: float) -> list[dict]:
+        """Frequencies on none of his channels that hold the scanner and say nothing."""
+        if not self._by_freq:
+            return []                          # his channels aren't known yet: nothing is "not his"
+        out = []
+        for a in store.airtime(now - self.HOG_WINDOW_S, now):
+            k = freq_key(a["freq"])
+            if k and k not in self._by_freq and not a["name"] and a["n"] >= self.HOG_MIN_HITS \
+                    and a["seconds"] >= self.HOG_SHARE * self.HOG_WINDOW_S \
+                    and a["worded"] <= self.HOG_WORDED * a["n"]:
+                out.append(a)
+        return out
+
+    def _faint(self, now: float) -> dict | None:
+        """The channel of his own town he has stopped being able to follow, if any."""
+        home = home_town().name
+        for name in dict.fromkeys(self._by_freq.values()):
+            lab = rules.parse_label(name)
+            if not lab.town or lab.town.name != home:
+                continue
+            start = now - self.FAINT_WINDOW_S
+            n, good = store.understood(name, start, now)
+            if n < self.FAINT_MIN_HITS:
+                continue
+            wn, wgood = store.understood(name, start - 14 * 86400, start)
+            norm = wgood / wn if wn >= 500 else 0.0
+            if norm >= self.FAINT_NORM and good / n < norm * self.FAINT_DROP:
+                return {"name": name, "spoken": lab.spoken, "n": n, "good": good, "norm": norm, "start": start}
+        return None
+
+    async def _check_airtime(self, now: float) -> str:
+        """Every ten minutes. A frequency that hogs the scanner and carries no
+        words goes on the scanner's own lockout list (backed up first, and he
+        is told once, silently, how to undo it) and is no longer transcribed.
+        Never one of his own channels, never one anybody has been understood
+        on. Returns "locked", "told", "faint" or ""."""
+        if not _cfg("airtime_watch", True) or now - self._last_airtime < 600:
+            return ""
+        self._last_airtime = now
+        import volatile
+        self._junk = {k: t for k, t in self._junk.items() if now - t < 6 * 3600}
+        state = dict((volatile.get(self.AIRTIME_KEY) or {}).get("value") or {})
+        told = {k: float(t) for k, t in (state.get("told") or {}).items() if now - float(t) < 7 * 86400}
+        locks = [float(t) for t in state.get("locks") or [] if now - float(t) < 86400]
+        for a in self._hogs(now):
+            k = freq_key(a["freq"])
+            self._junk[k] = now
+            if str(k) in told:
+                continue
+            told[str(k)] = now
+            state = {**state, "told": told, "locks": locks}
+            if not volatile.put(self.AIRTIME_KEY, state, source="scanner"):
+                return ""                      # claim first: no claim, no message
+            why = "I've done it several times today already" if len(locks) >= self.HOG_LOCKS_A_DAY else ""
+            if not why and _cfg("auto_lockout", True):
+                why = await self._ensure_client().lock_out(a["freq"])
+            elif not why:
+                why = "locking frequencies out is switched off"
+            mhz = f"{float(a['freq']):.4f}".rstrip("0").rstrip(".")
+            pct = int(round(100 * a["seconds"] / self.HOG_WINDOW_S))
+            text = (f"A signal on {mhz} megahertz has been holding the scanner, sir: {pct} percent of the last two hours, "
+                    "with nobody speaking on it, so your own channels were being missed. ")
+            if not why:
+                locks.append(now)
+                volatile.put(self.AIRTIME_KEY, {**state, "locks": locks}, source="scanner")
+                text += ("I've locked it out. None of your channels changed; it is under Lockouts in the "
+                         "scanner console if you want it back.")
+            else:
+                text += f"I couldn't lock it out: {why}. The L/O button on the scanner does it while that signal is showing."
+            r = await self._deliver(text, ALERT, key=f"scanner-fyi:hog:{k}", subject="scanner-fyi: airtime")
+            log.warning("scanner: %s MHz held it for %d%% of two hours, %d stops, %d worded - %s -> %s", mhz, pct,
+                        a["n"], a["worded"], "locked out" if not why else f"NOT locked out ({why})", r.get("delivered"))
+            return "locked" if not why else "told"
+        faint = self._faint(now)
+        if faint and now - float(state.get("faint") or 0) > 86400 and not self.hearing_now(now):
+            if not volatile.put(self.AIRTIME_KEY, {**state, "told": told, "locks": locks, "faint": now}, source="scanner"):
+                return ""
+            text = (f"I'm catching very little of {faint['spoken']}, sir: {faint['good']} of the last {faint['n']} "
+                    f"transmissions since {_hm(faint['start'])} were clear enough to follow, against about "
+                    f"{max(1, round(10 * faint['norm']))} in 10 normally. A call there could be missed.")
+            r = await self._deliver(text, ALERT, key=f"scanner-fyi:faint:{int(now)}", subject="scanner-fyi: airtime")
+            log.warning("scanner: %s is hard to follow -> %s: %s", faint["name"], r.get("delivered"), text)
+            return "faint"
+        return ""
+
     # ------------------------------------------------------------ the scan doctor, watched
     async def _pause_doctor(self, now: float) -> bool:
         """Stop the console's scan optimiser while the scanner can't be heard
@@ -3304,8 +3489,13 @@ class ScannerDesk:
             lines.append("Busy spells: " + ", ".join(
                 f"{rules.parse_label(i.get('channel') or '').spoken} {_hm(float(i['first_ts']))}" for i in busy[:6]))
         if calls:
+            # His town first, then the worst, then the nearest: on 2026-12-25 the
+            # spoken line named Boston and Burlington and left his own towns in
+            # "and 5 more". The written list keeps the order it happened in.
+            ranked = sorted(calls, key=lambda i: (i.get("town") != home, -int(i.get("severity") or 0),
+                                                  float(i.get("miles") or 99)))
             said = _tally([f"{i.get('label')} in {i.get('town')}" if i.get("town") != home
-                           else f"{i.get('label')} here" for i in calls])
+                           else f"{i.get('label')} here" for i in ranked])
             joined = said[0] if len(said) <= 1 else ", ".join(said[:3][:-1]) + f" and {said[:3][-1]}"
             spoken = f"Overnight on the scanner, sir: {joined}" + (f", and {len(said) - 3} more" if len(said) > 3 else "") + "."
             if note:

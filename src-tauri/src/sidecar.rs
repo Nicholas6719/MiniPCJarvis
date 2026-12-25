@@ -21,6 +21,105 @@ pub struct Sidecar {
     resource_dir: Option<PathBuf>,
 }
 
+/// One line in %APPDATA%\\JARVIS\\logs\\supervisor.log. The supervisor's own
+/// messages went to a console a windowed app does not have, so on 2026-12-24
+/// JARVIS was gone for three minutes and nothing anywhere said who had
+/// stopped him or why.
+pub fn supervisor_log(msg: &str) {
+    eprintln!("[jarvis] {msg}");
+    let Some(base) = std::env::var_os("APPDATA") else {
+        return;
+    };
+    let dir = PathBuf::from(base).join("JARVIS").join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("supervisor.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(&path, dir.join("supervisor.1.log"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "{} {msg}", local_time(secs));
+    }
+}
+
+/// Local wall-clock time, so this log lines up with sidecar.log.
+#[cfg(windows)]
+fn local_time(_unix: u64) -> String {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        ms: u16,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(t: *mut SystemTime);
+    }
+    let mut t = SystemTime::default();
+    unsafe { GetLocalTime(&mut t) };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        t.year, t.month, t.day, t.hour, t.minute, t.second
+    )
+}
+
+#[cfg(not(windows))]
+fn local_time(unix: u64) -> String {
+    unix.to_string()
+}
+
+/// How full the machine's memory is, in percent (0 when it can't be read).
+#[cfg(windows)]
+pub fn memory_load() -> u32 {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        length: u32,
+        load: u32,
+        rest: [u64; 7],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(m: *mut MemoryStatusEx) -> i32;
+    }
+    let mut m = MemoryStatusEx {
+        length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        load: 0,
+        rest: [0; 7],
+    };
+    if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 {
+        return 0;
+    }
+    m.load
+}
+
+#[cfg(not(windows))]
+pub fn memory_load() -> u32 {
+    0
+}
+
+/// Missed health checks in a row before a live process counts as wedged.
+/// SLOW IS NOT DEAD: at 97% memory Windows pages everything and a healthy
+/// sidecar can miss a minute of checks (2026-12-24 20:59; the scanner console
+/// missed the same ones). Rebuilding it then costs him three minutes and
+/// loads the machine further, so a full machine buys it more time.
+pub fn wedged_after(memory_load: u32) -> u8 {
+    if memory_load >= 92 {
+        9
+    } else {
+        3
+    }
+}
+
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
@@ -123,10 +222,10 @@ impl Sidecar {
         let mut info = self.info();
         if TcpListener::bind(("127.0.0.1", info.port)).is_err() {
             let fresh = free_port();
-            eprintln!(
-                "[jarvis] port {} was taken while the sidecar was down — moving to {}",
+            supervisor_log(&format!(
+                "port {} was taken while the sidecar was down - moving to {}",
                 info.port, fresh
-            );
+            ));
             info.port = fresh;
         }
         let child = Self::spawn_child(&self.resource_dir, &info)?;
@@ -155,7 +254,7 @@ impl Sidecar {
         matches!(
             client
                 .get(format!("http://127.0.0.1:{}/health", self.info().port))
-                .timeout(Duration::from_secs(3))
+                .timeout(Duration::from_secs(5))
                 .send()
                 .await,
             Ok(resp) if resp.status().is_success()
@@ -212,5 +311,26 @@ impl Sidecar {
 impl Drop for Sidecar {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_machine_buys_a_slow_sidecar_more_time() {
+        assert_eq!(wedged_after(60), 3);
+        assert_eq!(wedged_after(91), 3);
+        assert_eq!(wedged_after(97), 9);
+        assert_eq!(wedged_after(0), 3); // unreadable: the ordinary patience
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn memory_and_time_are_read_from_windows() {
+        let m = memory_load();
+        assert!(m > 0 && m <= 100, "{m}");
+        assert!(local_time(0).starts_with("20"), "{}", local_time(0));
     }
 }

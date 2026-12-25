@@ -35,7 +35,8 @@ def main() -> int:
     print("\n-- the order of a wake from a dark screen --")
     orch = (ROOT / "orchestrator.py").read_text(encoding="utf-8")
     loop = orch[orch.index("wake word detected (%.2f)"):]
-    block = loop[:loop.index('await self.play_sound("chime")') + 40]
+    # the chime that follows the surface; the one before it is for a lit screen only
+    block = loop[:loop.index('await self.play_sound("chime")', loop.index("if not chimed:")) + 40]
     check("darkness is judged before anything is opened",
           "dark = self.sm.state == State.SLEEPING and _display_off()" in block
           and block.index("dark = ") < block.index("speaker.prewarm("))
@@ -43,7 +44,7 @@ def main() -> int:
           "if not dark:\n                        speaker.prewarm(" in block)
     i_wake = block.index("await self.wake_if_sleeping()")
     i_reopen = block.index("await speaker.wake_and_verify(")
-    i_chime = block.index('await self.play_sound("chime")')
+    i_chime = block.rindex('await self.play_sound("chime")')
     check("after the display is woken, the speakers are reopened AND the chime is verified", i_wake < i_reopen)
     check("...before the ordinary chime, which the verified one replaces", i_reopen < i_chime
           and "if not chimed:" in block[i_reopen:i_chime])

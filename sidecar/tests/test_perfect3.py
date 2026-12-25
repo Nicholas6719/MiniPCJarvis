@@ -137,7 +137,9 @@ def main() -> int:
     check("tomorrow is tomorrow", tm and tm["date"] == (today + dt.timedelta(days=1)).isoformat(), tm)
     xm = K.slots_date("how many days until christmas")
     check("days until christmas is counted", xm and xm["kind"] == "until" and xm["date"].endswith("-12-25"), xm)
-    check("...and spoken with the day", K.say_date(xm, {}).startswith(f"{(dt.date.fromisoformat(xm['date']) - today).days} days until christmas"))
+    left = (dt.date.fromisoformat(xm["date"]) - today).days      # this gate failed on Christmas Day itself
+    want = "That's today, sir." if left == 0 else f"{left} day{'' if left == 1 else 's'} until christmas"
+    check("...and spoken with the day", K.say_date(xm, {}).startswith(want), K.say_date(xm, {}))
     check("a plain 'what's the date' is untouched", K.say_date(K.slots_date("what's the date"), {}).startswith("It's "))
     check("a date he means and it cannot work out goes to the model", K.slots_date("how many days until my birthday") is None)
     for said, want in (("call mom", None), ("phone my dentist", None), ("text my mom that i will be late", None),

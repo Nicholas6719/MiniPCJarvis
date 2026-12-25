@@ -104,8 +104,23 @@ def main() -> int:
     import proactive as P
     real_sleep, real_idle, real_quiet = asyncio.sleep, P.user_idle_seconds, P.proactive.in_quiet_hours
 
-    async def no_wait(_s):
-        return None
+    # The clock moves with the faked sleep. With only the sleep faked, the
+    # "never came back" case span for five REAL minutes, a core pegged, in
+    # every build (found 2026-12-25).
+    real_time = OM.time
+
+    class Clock:
+        ahead = 0.0
+
+        def __getattr__(self, name):
+            return getattr(real_time, name)
+
+        def time(self):
+            return real_time.time() + self.ahead
+    clock = Clock()
+
+    async def no_wait(s):
+        clock.ahead += s
 
     def run_break(idle=10.0, quiet=False, token=1, state=OM.State.SLEEPING, turned_after=False):
         said_lines.clear()
@@ -113,13 +128,14 @@ def main() -> int:
         o.sm.state = state
         o._break_token = token
         o._last_turn_at = time.time() + 10 if turned_after else 0.0
-        OM.asyncio.sleep = no_wait
+        OM.asyncio.sleep, OM.time, clock.ahead = no_wait, clock, 0.0
         P.user_idle_seconds = lambda: idle
         P.proactive.in_quiet_hours = lambda now=None: quiet
         try:
             asyncio.run(o._break_check_in(5, 1))
         finally:
             OM.asyncio.sleep, P.user_idle_seconds, P.proactive.in_quiet_hours = real_sleep, real_idle, real_quiet
+            OM.time = real_time
         return list(said_lines)
 
     got = run_break()

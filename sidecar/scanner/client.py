@@ -130,6 +130,32 @@ class ConsoleClient:
             return False
         return True
 
+    async def lock_out(self, mhz: float) -> str:
+        """Put one frequency on the scanner's own lockout list, through the
+        console's write path (a full backup first, only the difference
+        written, read back). "" when it is there; otherwise why not. His
+        unsaved edits in the console are never written or thrown away."""
+        want = round(float(mhz), 4)
+
+        def there(st: dict | None) -> bool:
+            return any(abs(float(f) - want) < 0.00005 for f in (st or {}).get("lockouts") or [])
+        if there(await self.state()):
+            return ""
+        d = await self._json("/api/drafts")
+        if d is None:
+            return "the console didn't answer"
+        locks = d.get("lockouts") or {}
+        if d.get("channels") or d.get("settings") or locks.get("add") or locks.get("remove"):
+            return "there are unsaved edits in the scanner console"
+        if not await self._post("/api/drafts", {"channels": {}, "settings": None,
+                                                "lockouts": {"add": [want], "remove": []}}):
+            return "the console refused it"
+        if not await self._post("/api/apply", {}, timeout=120.0):
+            why = self.last_error
+            await self._post("/api/drafts/clear", {})
+            return f"the scanner didn't take it ({why})"
+        return "" if there(await self.state()) else "the scanner didn't keep it"
+
     async def audio_restart(self) -> bool:
         """Have the console reopen its sound-card stream, settings unchanged
         (the caller has checked its audio is enabled)."""

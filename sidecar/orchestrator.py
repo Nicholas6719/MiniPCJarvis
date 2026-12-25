@@ -1633,6 +1633,15 @@ class Orchestrator:
                     self._listen_flag.set()
                     chimed = False
                     _surf_ms = 0
+                    if not dark:
+                        # THE CHIME FIRST, THEN THE WINDOW. With the screen
+                        # already on, bringing the window forward still took
+                        # 2.4 s (2026-12-25 09:53) and the chime waited for it.
+                        # A dark screen keeps its own order below: its speakers
+                        # may not exist until the monitor is back.
+                        await self.play_sound("chime")
+                        chimed = True
+                        _chime_ms = int((time.time() - last_fire) * 1000)
                     if self.sm.state == State.SLEEPING:
                         # must also LEAVE the sleeping state, not just raise the window —
                         # the capture/turn path only runs from IDLE, so restoring the
@@ -1664,10 +1673,10 @@ class Orchestrator:
                         # for him focuses Brave over the top of him. Saying his
                         # name is a deliberate approach; it brings him forward.
                         await self._surface()
-                    # the chime first: it is what he is waiting for, and the
-                    # window can be told after
                     if not chimed:
                         await self.play_sound("chime")
+                    if dark:
+                        _chime_ms = int((time.time() - last_fire) * 1000)
                     spawn(bus.emit("wake", score=round(score, 2)), name="wake-emit")
                     # WHERE THE SECONDS WENT. 2026-12-21 17:26: 4.8 s from the
                     # wake to the chime at a dark screen, he decided he had not
@@ -1675,7 +1684,7 @@ class Orchestrator:
                     # not say which step took the time.
                     log.info("wake timeline: name check %d ms, screen and window %d ms, chime out "
                              "%d ms after the wake%s", _name_ms, _surf_ms,
-                             int((time.time() - last_fire) * 1000), " (dark screen)" if dark else "")
+                             _chime_ms, " (dark screen)" if dark else "")
         except asyncio.CancelledError:
             raise
         finally:

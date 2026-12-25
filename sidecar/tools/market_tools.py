@@ -150,8 +150,10 @@ async def _get(path: str, **params) -> dict | list | None:
                 if r.status_code == 401:
                     return {"_error": "Finnhub rejected the API key — it may need replacing in Settings."}
                 if r.status_code == 403:
+                    new = path not in _forbidden      # eight tickers asked at once said it eight times
                     _remember_forbidden(path)
-                    log.info("finnhub %s is not on this plan (403); not asking again", path)
+                    if new:
+                        log.info("finnhub %s is not on this plan (403); not asking again", path)
                     return {"_error": "that data is not included in the Finnhub plan"}
                 if r.status_code in (500, 502, 503, 504):
                     _note_outcome(True)

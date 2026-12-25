@@ -257,6 +257,10 @@ class PocketTTS:
         return os.path.exists(cls.python())
 
     @property
+    def running(self) -> bool:
+        return self._proc is not None and self._proc.returncode is None and bool(self._port)
+
+    @property
     def sample_rate(self) -> int:
         return self._sample_rate
 
@@ -364,6 +368,7 @@ class PocketTTS:
 # Lines JARVIS says constantly. Synthesising one costs ~0.4-0.7 s every single time,
 # which is most of the gap between "he decided" and "he started talking".
 WARM_PHRASES = [
+    "Standing by, sir.", "Standing by.",      # his "go to sleep": 2.1 s to the first sound (2026-12-25)
     "Yes?", "Done.", "Muted.", "Unmuted.", "Noted.", "Locking.", "Cancelled.", "Okay.",
     "Skipping.", "Going back.", "Stopped.", "Very good, sir.", "Right away, sir.",
     "Let me see.", "One moment.", "Let me think.", "Hmm, let me check.", "Just a second.",
@@ -423,7 +428,7 @@ class TTSRouter:
         phrases = WARM_PHRASES
         gap = 0.3
         if self._active() is self.pocket:
-            phrases = [p for p in WARM_PHRASES if len(p) <= 14][:16]
+            phrases = [p for p in WARM_PHRASES if len(p) <= 17][:18]
             gap = 1.0
         for phrase in phrases:
             await self.idle.wait()

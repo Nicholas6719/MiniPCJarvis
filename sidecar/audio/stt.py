@@ -82,7 +82,16 @@ class STT:
         import onnx_asr
         q = config.get("stt", "parakeet_quant", default="int8")
         log.info("loading parakeet tdt 0.6b v3 (%s)", q)
-        m = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization=q or None)
+        # NO SPINNING. By default every ONNX thread burns its core for a moment
+        # after each piece of work in case more arrives; reading the scanner all
+        # day, that was four fifths of the recogniser's CPU and kept JARVIS at 43%
+        # of a core around the clock (2026-12-25). Measured on a 2.5 s clip: 1.53
+        # CPU-seconds and 118 ms with it, 0.36 and 109 ms without, same words.
+        import onnxruntime as ort
+        opts = ort.SessionOptions()
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
+        m = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization=q or None, sess_options=opts)
         self._engine = "parakeet"
         return m
 

@@ -262,6 +262,26 @@ def baseline(name: str, hour: int, before: float, window_s: float, days: int = 1
     return per_window, observed
 
 
+def airtime(since: float, until: float) -> list[dict]:
+    """What each frequency took of the scanner's time, most first: {freq,
+    name, n, seconds, worded} - `worded` counts transmissions with five or
+    more understood words."""
+    rows = _rows("SELECT freq, MAX(COALESCE(name, '')), COUNT(*), SUM(COALESCE(duration, 0)), "
+                 "SUM(LENGTH(TRIM(COALESCE(transcript, ''))) - LENGTH(REPLACE(TRIM(COALESCE(transcript, '')), ' ', '')) >= 4) "
+                 "FROM scanner_hits WHERE ts >= ? AND ts < ? GROUP BY freq ORDER BY 4 DESC", (float(since), float(until)))
+    return [{"freq": r[0], "name": r[1] or "", "n": int(r[2]), "seconds": float(r[3] or 0), "worded": int(r[4] or 0)}
+            for r in rows]
+
+
+def understood(name: str, since: float, until: float) -> tuple[int, int]:
+    """(recorded transmissions, those with five or more understood words) on one channel."""
+    r = _rows("SELECT COUNT(*), SUM(LENGTH(TRIM(COALESCE(transcript, ''))) - "
+              "LENGTH(REPLACE(TRIM(COALESCE(transcript, '')), ' ', '')) >= 4) "
+              "FROM scanner_hits WHERE name = ? AND ts >= ? AND ts < ? AND COALESCE(audio_path, '') != ''",
+              (name, float(since), float(until)))
+    return (int(r[0][0] or 0), int(r[0][1] or 0)) if r else (0, 0)
+
+
 def max_hit_id() -> int:
     r = _rows("SELECT MAX(id) FROM scanner_hits")
     return int(r[0][0] or 0) if r else 0

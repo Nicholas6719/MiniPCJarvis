@@ -80,6 +80,22 @@ class NightSchool:
                          "('last_run', ?)", (str(time.time()),))
         facts.db.commit()
 
+    # The same energy-drink question was searched and read on three nights
+    # running (2026-12-22..24): the answer is not a timeless fact, so it was
+    # never kept, so it was asked again. Once a fortnight is enough.
+    RETRY_S = 14 * 86400
+
+    def _tried_lately(self, q: str) -> bool:
+        row = facts.db.execute("SELECT value FROM night_meta WHERE key=?", (f"tried:{q[:200]}",)).fetchone()
+        return bool(row) and time.time() - float(row[0]) < self.RETRY_S
+
+    def _mark_tried(self, q: str) -> None:
+        now = time.time()
+        facts.db.execute("INSERT OR REPLACE INTO night_meta (key, value) VALUES (?, ?)", (f"tried:{q[:200]}", str(now)))
+        facts.db.execute("DELETE FROM night_meta WHERE key LIKE 'tried:%' AND CAST(value AS REAL) < ?",
+                         (now - self.RETRY_S,))
+        facts.db.commit()
+
     def _in_quiet_hours(self) -> bool:
         try:
             start = dt.time.fromisoformat(config.get("proactive", "quiet_start", default="22:00"))
@@ -226,6 +242,9 @@ class NightSchool:
                 continue                      # a command, not a question
             if await facts.lookup(text):
                 continue                      # already known
+            if self._tried_lately(t):
+                continue                      # looked up, and nothing worth keeping came of it
+            self._mark_tried(t)
             try:
                 facts.reset_evidence()
                 res = await research(t, num_sources=3)

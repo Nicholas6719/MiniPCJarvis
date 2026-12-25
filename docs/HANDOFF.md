@@ -6210,3 +6210,40 @@ in days, and one minute went wrong in four ways. All four are gated by
   computer use and iPhone Mirroring. It covers sign/install, running the Shortcut once
   and its permissions, and the Messages automation. It stops for him at every password
   and code.
+
+### 2026-12-25 - the audit: a scanner listening to nothing, and the storm it hid
+- ROOT CAUSE: an unnamed signal on 152.6 MHz (probably a Close Call hit; `close_call_hits_with_scan`
+  is on) held the scanner from 12-23 02:22: 7,970 stops, 39 hours, no real words. Framingham Fire
+  fell from 21% understood to 1-3%, and the 12-24 storm (1,192 Framingham Fire transmissions) gave
+  him two contentless messages. Every health check was green. LOCKED OUT on the scanner 12-25 09:59
+  with 153.1325 and 153.14 (console drafts/apply, backup `20261225-095901-before-write.json`).
+  Undo: Lockouts in the console. What 152.6 is was not identified.
+- `_check_airtime` (every 10 min): an UNNAMED frequency with 25%+ of two hours, 60+ stops and at most
+  2% worded is locked out through `client.lock_out` (refuses if he has unsaved console edits), told
+  once, at most 3 a day (`scanner.auto_lockout`, `scanner.airtime_watch`). It is not transcribed
+  either. Never one of his channels. Replayed: it would have fired at 03:16 on 12-23. Second alarm
+  (`_faint`): a home-town channel at under a quarter of its own two-week understood rate, once a day.
+- CALLS KEEP WHAT IS ABOUT THEM: `last_about(inc)` (last line naming the kind, place, a known unit or
+  a fact) replaces "any words on the channel" for the context window, short calls and alarms. New
+  units join only within 10 min. A numbered address elsewhere is another call. A call is not merged
+  into a busy spell over 30 min old. Replay of 25,401 hits: calls over an hour 27 -> 4, messages
+  116 -> 110, Mellon St unchanged (17:28 silent, 17:37 URGENT).
+- WORDING: "Medical Nine Mary Dr" -> "9 Mary Dr" (sentence breaks, spoken house numbers, route
+  directions; 35,056 transcripts replayed, 139 changed). "The traffic is for a medical call at..."
+  replaces "Now a medical call.". A summary that is a copied run of the transcript is dropped
+  (`copied`). The overnight spoken line starts with his town. Equal-severity kinds sort in table order
+  (they depended on the hash seed).
+- CPU: Parakeet's ONNX threads no longer spin (`stt.py`): sidecar 43% of a core -> about 16%.
+- WAKE: with the screen on, the chime plays before the window step (2.4 s on 12-25). "Standing by,
+  sir." is cached. Not yet observed live with his voice.
+- SUPERVISOR (Rust): decisions go to `%APPDATA%\JARVIS\logs\supervisor.log`. At 92%+ memory it takes 9
+  missed checks, not 3; the health timeout is 5 s. The 12-24 20:59 restart was most likely a kill of
+  a live sidecar at 97% memory (inferred, nothing logged it).
+- ALSO: night school leaves an unlearnable question alone for 14 days; the Finnhub 403 line is logged
+  once; the check-up names the Pocket voice and no longer claims search is blocked.
+- BUILD: `test_ev_quick` burned five real minutes per build (faked sleep, real clock); now 30 s.
+  `test_perfect3` failed on Christmas Day. `build_sidecar.cmd` was LF-only and cmd misread it once a
+  line was added; `.gitattributes` pins CRLF for .cmd/.bat. Gate: `tests/test_dec25_audit.py`.
+- OPEN, HIS: the iCloud app-specific password (401) and the watch setup
+  (`apple/MAC_COMPUTER_USE_SETUP.md`); yes/no on the 9 MB pose model; the weak audio cable (-34 dBFS,
+  the console suggests a TRRS splitter or USB adapter).
