@@ -10,7 +10,7 @@ which syncs it to his iPhone through iCloud.
 
 WHAT THE SHORTCUT DOES (an automation runs it every time he opens Messages):
 
-  1. "Core" readings, every run: heart rate (hourly buckets over the last day),
+  1. "Core" readings, every run: heart rate (the newest single sample),
      resting heart rate (daily buckets, last two days), and today's steps and
      active calories. Written as text into the notes of ONE calendar event
      titled "JARVIS Health".
@@ -29,12 +29,16 @@ else built in the Shortcuts app and ran on a real phone, not from a guess:
     data is inaccessible"), so the trigger is opening Messages, never a clock.
   * A Find Health Samples that finds NOTHING shows a blocking "no samples
     found" alert and stalls the automation. Every core lookup therefore groups
-    the samples (by hour or day) with Fill Missing on, which always returns
-    buckets. Sleep cannot be grouped, so it lives in the once-a-day block, and
+    the samples by day with Fill Missing on, which always returns buckets - except
+    heart rate, which takes the newest one of the last SEVEN days, so it is only
+    empty after a week without the watch. Sleep cannot be grouped, so it lives in the once-a-day block, and
     the day marker is saved BEFORE the sleep lookup: a night without the watch
     costs at most one alert that morning, never one per Messages open.
   * Sleep finds nothing with no date filter or with "is between"; only "Start
     Date is in the last 1 day" works.
+  * Heart rate must NEVER be grouped: Shortcuts ADDS UP the samples of a group
+    for that type (his first run, 2026-12-25: 1,172 "bpm" for one sleeping hour),
+    while it averages breathing, blood oxygen and variability as it should.
   * "In the last N days" is Operator 1001 with Unit 16 (NSCalendarUnitDay) and
     the Number as a string.
   * The Find Health Samples type goes in a locked "Type is" row of the filter
@@ -77,7 +81,7 @@ DAY_PATTERN = r"^\s*(\d{4}-\d{2}-\d{2})\s*\|\1$"   # "<saved day>|<today>": the 
 # Only type names seen in phone-built shortcuts go in the every-run block: one
 # wrong name there would stop every run. The rest are in the once-a-day block.
 CORE = [
-    ("heart_rate", "Heart Rate", "Hour", 1, "count/min"),
+    ("heart_rate", "Heart Rate", None, 7, "count/min"),        # None = the newest sample alone
     ("resting_heart_rate", "Resting Heart Rate", "Day", 2, "count/min"),
     ("steps", "Steps", "Day", 1, "count"),
     ("active_energy", "Active Calories", "Day", 1, "kcal"),
@@ -147,7 +151,7 @@ class Builder:
                            "WFSerializationType": "WFQuantityFieldValue"}})
 
     def find_health(self, type_name: str, days: int, group: str | None = None,
-                    unit: str | None = None) -> str:
+                    unit: str | None = None, newest: bool = False) -> str:
         params = {
             "WFContentItemFilter": {
                 "Value": {
@@ -167,6 +171,10 @@ class Builder:
             "WFContentItemSortOrder": "Oldest First",
             "WFContentItemLimitEnabled": False,
         }
+        if newest:
+            params["WFContentItemSortOrder"] = "Latest First"
+            params["WFContentItemLimitEnabled"] = True
+            params["WFContentItemLimitNumber"] = 1
         if group:
             params["WFHKSampleFilteringGroupBy"] = group
             params["WFHKSampleFilteringFillMissing"] = True     # never empty: no blocking alert
@@ -228,10 +236,10 @@ def build(spo2_label: str = "Oxygen Saturation") -> dict:
     def header(part: str) -> list:
         return [MARKER + "\nsent=", b.out(sent, "Formatted Date"), f"\npart={part}\n"]
 
-    # 1. Core, every run. Every lookup is grouped with Fill Missing, so none can be empty.
+    # 1. Core, every run. Grouped with Fill Missing (or a week deep), so none comes back empty.
     lines = {}
     for name, label, group, days, unit in CORE:
-        lines[name] = b.each(b.find_health(label, days, group, unit), b.bucket_line)
+        lines[name] = b.each(b.find_health(label, days, group, unit, newest=group is None), b.bucket_line)
     parts = header("core")
     for name, *_ in CORE:
         parts += [f"#{name}\n", b.out(lines[name], "Repeat Results"), "\n"]

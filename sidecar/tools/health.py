@@ -18,6 +18,8 @@ so every answer carries the age and a stale reading is labelled stale.
 """
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
 import json
 import logging
 import time
@@ -163,8 +165,10 @@ def _store(name: str, num: float, when: float | None, source: str = "telegram") 
 #   sent=2026-12-08T09:14:02
 #   part=core
 #   #heart_rate
-#   2026-12-08T08:00:00;71.4        one line per hourly/daily bucket, oldest first;
-#   2026-12-08T09:00:00;0           Fill Missing makes an empty bucket a 0
+#   2026-12-08T09:11:40;71          heart rate: ONE line, the newest sample
+#   #resting_heart_rate
+#   2026-12-07T00:00:00;58          the rest: one line per daily bucket, oldest first;
+#   2026-12-08T00:00:00;0           Fill Missing makes an empty bucket a 0
 #   #sleep
 #   2026-12-07T23:41:10;2026-12-08T00:12:40;Core     start;end;stage per sample
 #   end
@@ -308,14 +312,42 @@ def readings_from(parsed: dict, now=None) -> list[tuple[str, float, float]]:
         if not real:
             continue
         w, v = real[-1]
-        if metric in _DAILY:
+        if metric == "heart_rate":
+            # The first Shortcut grouped heart rate by the hour, and Shortcuts ADDS
+            # the samples of an hour together (2026-12-25: 639 "bpm"). A quiet hour
+            # of two samples would sum to a believable 140, so a list of hours is
+            # refused whole; the corrected Shortcut sends one line, the newest sample.
+            if len(buckets) != 1:
+                log.info("health: %d hourly heart rate totals ignored (the older Shortcut)", len(buckets))
+                continue
+            taken = min(w, sent)
+        elif metric in _DAILY:
             # today's daily value is "as of now"; an earlier day's, its midday
             taken = sent if w.date() == sent.date() else w + dt.timedelta(hours=12)
         else:
-            # an hourly average belongs to the middle of its hour (never the future)
-            taken = min(w + dt.timedelta(minutes=30), sent)
+            taken = min(w, sent)
         out.append((metric, v, taken.timestamp()))
     return out
+
+
+def _keep_history(parsed: dict) -> int:
+    """The phone sends the last two or three days of the once-a-day averages, not
+    only today's. The earlier days go to the daily record, so his own normal is
+    known sooner and a day he never opened Messages is not a hole in it."""
+    import body
+    import datetime as dt
+    sent = parsed.get("sent") or dt.datetime.now()
+    kept = 0
+    for name, rows in (parsed.get("sections") or {}).items():
+        if name not in _DAILY:
+            continue
+        _spoken, _unit, lo, hi = METRICS[name]
+        for w, v in _buckets(rows):
+            v = _normalise(name, v)
+            if w.date() < sent.date() and v > 0 and lo <= v <= hi:
+                body.record(name, v, (dt.datetime.combine(w.date(), dt.time(12))).timestamp())
+                kept += 1
+    return kept
 
 
 def ingest_shortcut(notes: str, source: str = "icloud") -> dict:
@@ -325,6 +357,7 @@ def ingest_shortcut(notes: str, source: str = "icloud") -> dict:
         if parsed is None:
             return {"error": "not a JARVIS Health note", "stored": 0}
         stored, readings = [], {}
+        _keep_history(parsed)
         for metric, value, taken in readings_from(parsed):
             if _store(metric, value, taken, source=source):
                 stored.append(metric)
@@ -395,6 +428,31 @@ def ingest_payload(raw: str, when: float | None = None) -> dict:
         return {"error": f"that payload could not be read: {e}", "stored": 0}
 
 
+# One value a day: today's stands all day, however long ago it arrived.
+_ONE_A_DAY = _DAILY | {"sleep_hours"}
+
+
+def _tidy(name: str, v):
+    """The precision a person would use: 146, not 145.8613001876103."""
+    if not isinstance(v, (int, float)):
+        return v
+    return round(float(v), 2 if name == "sleep_hours" else 1 if name in ("body_weight", "vo2_max") else 0)
+
+
+def _newest(name: str) -> tuple[object, float] | None:
+    """(value, when) of the newest reading. The daily record fills in for what the
+    'now' store does not hold: a night that ended more than six hours before the
+    phone sent it is kept there only, and 'how did I sleep' must still find it."""
+    got = volatile.get(KEY_PREFIX + name)
+    best = (got["value"].get("value"), got["ts"]) if got else None
+    if name in _ONE_A_DAY or name in _TODAY_TOTAL:
+        import body
+        row = body.latest(name)
+        if row and (best is None or row[2] > best[1]):
+            best = (row[1], row[2])
+    return best
+
+
 async def get_health(metric: str = "") -> dict:
     want = _canon(metric) if metric else ""
     if want and want not in METRICS:
@@ -402,16 +460,19 @@ async def get_health(metric: str = "") -> dict:
     names = [want] if want else list(METRICS)
     window, out = _window(), []
     for name in names:
-        got = volatile.get(KEY_PREFIX + name)
+        got = await asyncio.to_thread(_newest, name)
         if not got:
             continue
         spoken, unit, _lo, _hi = METRICS[name]
-        v = got["value"]
+        value, ts = got
+        age = round(max(0.0, time.time() - ts) / 60.0, 1)
+        day = dt.date.fromtimestamp(ts)
+        old = day != dt.date.today() if name in _ONE_A_DAY else age > window
         out.append({"metric": name, "spoken": spoken,
-                    "value": v.get("value"), "unit": v.get("unit", unit),
-                    "as_of": volatile.spoken_age(got["age_minutes"]),
-                    "age_minutes": got["age_minutes"],
-                    "stale": got["age_minutes"] > window})
+                    "value": _tidy(name, value), "unit": unit,
+                    "as_of": volatile.spoken_age(age), "age_minutes": age,
+                    "day": "today" if day == dt.date.today() else day.strftime("%A"),
+                    "stale": old})
     if not out:
         return {"error": "I don't have anything from your watch yet, sir."
                 if not want else f"I don't have a recent {METRICS[want][0]} reading, sir."}

@@ -3025,10 +3025,15 @@ _METRIC_WORDS = [
     (re.compile(r"\bsleep|slept"), "sleep_hours"),
     (re.compile(r"oxygen|\bspo2\b"), "blood_oxygen"),
     (re.compile(r"\bweigh"), "body_weight"),
-    (re.compile(r"calories|energy|burned"), "active_energy"),
-    (re.compile(r"exercise|workout|active\b"), "exercise_minutes"),
+    (re.compile(r"calories|energy|burned|\bactive\b"), "active_energy"),
+    (re.compile(r"exercise|workout"), "exercise_minutes"),
     (re.compile(r"breath|respirat"), "respiratory_rate"),
 ]
+
+
+_ONCE_A_DAY = ("resting_heart_rate", "sleep_hours", "hrv", "respiratory_rate", "blood_oxygen")
+_READ_ORDER = ("heart_rate", "resting_heart_rate", "steps", "active_energy", "exercise_minutes", "stand_hours",
+               "sleep_hours", "hrv", "respiratory_rate", "blood_oxygen", "body_weight", "vo2_max")
 
 
 def slots_health(t: str) -> dict | None:
@@ -3041,13 +3046,26 @@ def slots_health(t: str) -> dict | None:
 
 def _reading_said(m: dict) -> str:
     v = m.get("value")
-    num = f"{v:g}" if isinstance(v, (int, float)) else str(v)
     unit = str(m.get("unit") or "").strip()
     name = str(m.get("spoken") or m.get("metric") or "")
+    if not isinstance(v, (int, float)):
+        num = str(v)
+    elif name in ("weight", "VO2 max"):
+        num = f"{round(v, 1):g}"
+    else:
+        num = f"{v:,.0f}"
     if name == "sleep":
-        return f"you slept {num} hours"
+        if not isinstance(v, (int, float)):
+            return f"you slept {num} hours"
+        h, mins = divmod(int(round(v * 60)), 60)
+        return (f"you slept {h} hour{'s' if h != 1 else ''}"
+                + (f" and {mins} minute{'s' if mins != 1 else ''}" if mins else ""))
     if name == "steps":
         return f"{num} steps"
+    if name == "active energy":
+        return f"you've burned {num} active calories"
+    if name == "respiratory rate":
+        return f"your breathing rate is {num} a minute"
     return f"your {name} is {num}{(' ' + unit) if unit and unit != '%' else ('%' if unit == '%' else '')}"
 
 
@@ -3061,13 +3079,31 @@ def say_health(s: dict, res: dict) -> str:
         m = ms[0]
         line = _reading_said(m)
         line = line[0].upper() + line[1:]
+        if m.get("metric") in _ONCE_A_DAY and m.get("day"):
+            # one value a day: whose day it is matters, not how long ago it came in
+            if m["day"] != "today":
+                return f"The last I have is from {m['day']}: {line[0].lower() + line[1:]}."
+            return f"{line}{' last night' if m['metric'] == 'sleep_hours' else ' today'}."
         tail = f", as of {m.get('as_of')}" if m.get("as_of") else ""
         if m.get("stale"):
             tail += " - that reading is old"
         return f"{line}{tail}."
-    parts = [_reading_said(m) for m in ms[:3]]
-    fresh = ms[0].get("as_of")
-    return ("; ".join(parts).capitalize() + (f", as of {fresh}" if fresh else "") + ".")
+    # everything his watch sent, the moment first, then today, then last night
+    ms = sorted(ms, key=lambda m: _READ_ORDER.index(m.get("metric")) if m.get("metric") in _READ_ORDER else 99)
+    parts = []
+    for m in ms:
+        said, when = _reading_said(m), m.get("as_of")
+        if m.get("metric") in _ONCE_A_DAY and m.get("day"):
+            if m["day"] != "today":
+                said += f", from {m['day']}"
+            elif m["metric"] == "sleep_hours":
+                said += " last night"
+        elif when and (m.get("metric") == "heart_rate" or m.get("stale")
+                       or float(m.get("age_minutes") or 0) >= 60 or len(ms) == 1):
+            said += f", as of {when}"
+        parts.append(said)
+    line = "; ".join(parts)
+    return line[0].upper() + line[1:] + "."
 
 
 def slots_agenda(t: str) -> dict | None:
@@ -4546,7 +4582,8 @@ SKILLS: list[Skill] = [
         "how did i sleep", "how much sleep did i get", "how did i sleep last night",
         "what's my resting heart rate", "how's my hrv", "what's my blood oxygen",
         "how's my health today", "what does my watch say", "any readings from my watch",
-        "how active have i been today", "what's my weight", "how many calories have i burned"],
+        "how active have i been today", "what's my weight", "how many calories have i burned",
+        "what's my breathing rate", "give me all my health readings"],
         slots=slots_health, speak=say_health),
     Skill("agenda", "get_agenda", [
         # added 2026-09-17 from the untested-phrasings battery

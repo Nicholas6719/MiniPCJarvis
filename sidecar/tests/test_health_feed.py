@@ -117,8 +117,13 @@ def shortcut_file() -> None:
     core = [f for f in finds if not f[1]]
     daily = [f for f in finds if f[1]]
     check("a lookup that could come back empty (a blocking alert on his phone) never runs every time",
-          all(p.get("WFHKSampleFilteringGroupBy") and p.get("WFHKSampleFilteringFillMissing") is True
+          all((p.get("WFHKSampleFilteringGroupBy") and p.get("WFHKSampleFilteringFillMissing") is True)
+              or int(p["WFContentItemFilter"]["Value"]["WFActionParameterFilterTemplates"][1]["Values"]["Number"]) >= 7
               for _l, _d, p in core), [l for l, _d, p in core if not p.get("WFHKSampleFilteringFillMissing")])
+    hr = next(p for l, _d, p in core if l == "Heart Rate")
+    check("heart rate is the newest single sample, never grouped (Shortcuts ADDS a group's heart rates up)",
+          "WFHKSampleFilteringGroupBy" not in hr and hr["WFContentItemSortOrder"] == "Latest First"
+          and hr["WFContentItemLimitEnabled"] is True and hr["WFContentItemLimitNumber"] == 1, hr)
     proven = {"Heart Rate", "Resting Heart Rate", "Steps", "Active Calories"}
     check("the every-run block uses only type names seen in phone-built shortcuts",
           {l for l, _d, _p in core} <= proven, [l for l, _d, _p in core])
@@ -237,8 +242,7 @@ def parser(wf) -> None:
     yday = midnight - dt.timedelta(days=1)
     f = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S")
     values = {
-        # hourly heart rate; the current hour is a filled 0 (watch just put on charge)
-        "Heart Rate": [f"{f(hour - dt.timedelta(hours=k))};{v}" for k, v in ((3, "66.2"), (2, "71.4"), (1, "74"), (0, "0"))],
+        "Heart Rate": [f"{f(now - dt.timedelta(minutes=30))};74"],       # the newest sample, alone
         "Resting Heart Rate": [f"{f(yday)};57", f"{f(midnight)};59"],
         "Steps": [f"{f(yday)};3,120", f"{f(midnight)};8,432"],
         "Active Calories": [f"{f(yday)};120.5", f"{f(midnight)};402.25"],
@@ -264,9 +268,17 @@ def parser(wf) -> None:
     for p in parsed:
         for m, v, ts in H.readings_from(p, now=now):
             got[m] = (v, ts)
-    check("heart rate: the latest real hour (a filled 0 is no reading), in the middle of that hour",
-          got.get("heart_rate", (0,))[0] == 74 and abs(got["heart_rate"][1] -
-                                                       (hour - dt.timedelta(minutes=30)).timestamp()) < 1, got.get("heart_rate"))
+    check("heart rate: the newest sample, with the moment it was taken",
+          got.get("heart_rate") == (74, (now - dt.timedelta(minutes=30)).timestamp()), got.get("heart_rate"))
+    # what his phone really sent on 2026-12-25: each hour's samples ADDED UP
+    sums = H.parse_shortcut("JARVIS-HEALTH 2\nsent=2026-12-25T14:21:25\npart=core\n#heart_rate\n"
+                            "2026-12-25T12:00:17;3009.156178913492\n2026-12-25T13:01:20;1722.7019151794\n"
+                            "2026-12-25T14:00:50;639.1434659112446\nend")
+    check("a list of hourly totals gives no heart rate at all",
+          H.readings_from(sums, now=dt.datetime(2026, 12, 25, 14, 22)) == [])
+    quiet = H.parse_shortcut(f"JARVIS-HEALTH 2\nsent={sent}\n#heart_rate\n{f(hour - dt.timedelta(hours=1))};1100\n"
+                             f"{f(hour)};141.2")
+    check("...not even when a quiet hour's total looks like a believable 141", H.readings_from(quiet, now=now) == [])
     check("steps and calories: TODAY's bucket, thousands separators understood",
           got.get("steps", (0,))[0] == 8432 and got.get("active_energy", (0,))[0] == 402.25,
           (got.get("steps"), got.get("active_energy")))
@@ -287,7 +299,7 @@ def parser(wf) -> None:
     r = H.readings_from(p, now=dt.datetime(2026, 12, 8, 9, 20))
     check("Apple's default date style, CRLF lines and a decimal comma are all understood",
           p["sent"] == dt.datetime(2026, 12, 8, 9, 14) and r == [("heart_rate", 72.5,
-                                                                  dt.datetime(2026, 12, 8, 8, 30).timestamp())], r)
+                                                                  dt.datetime(2026, 12, 8, 8, 0).timestamp())], r)
     check("a note without the marker is not his feed", H.parse_shortcut("sent=2026-12-08T09:00:00\n#steps\nx;1") is None)
     check("an enormous note is refused, not parsed", H.parse_shortcut("JARVIS-HEALTH 2\n" + "x" * 200000) is None)
     future = H.readings_from(H.parse_shortcut(
@@ -455,6 +467,69 @@ def late_check_in() -> None:
     check("and the brief saying it counts as told", body.after_readings(at9) == "")
 
 
+def aloud() -> None:
+    """2026-12-25, his first real readings: what he hears when he asks."""
+    print("\n-- what he hears --")
+    import body
+    import volatile
+    from brain.skills import say_health, slots_health
+    from tools import health as H
+    con = body._connect()
+    con.execute("DELETE FROM health_daily")
+    con.commit()
+    con.close()
+    for m in H.METRICS:
+        volatile.forget(H.KEY_PREFIX + m)
+    now = dt.datetime.now().replace(microsecond=0)
+    mid = dt.datetime.combine(now.date(), dt.time())
+    f = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S")
+    sent = f(now)
+
+    def ask(q):
+        s = slots_health(q)
+        return say_health(s, asyncio.run(H.get_health(s.get("metric", ""))))
+
+    d1, d2 = mid - dt.timedelta(days=1), mid - dt.timedelta(days=2)
+    H.ingest_shortcut(f"JARVIS-HEALTH 2\nsent={sent}\npart=core\n#heart_rate\n{f(now - dt.timedelta(minutes=23))};82\n"
+                      f"#resting_heart_rate\n{f(d2)};61\n{f(d1)};59\n{f(mid)};58\n#steps\n{f(d1)};19761\n{f(mid)};3574\n"
+                      f"#active_energy\n{f(d1)};833.7\n{f(mid)};154.084\nend")
+    for part, rows in (("hrv", ("105.918", "127.99", "145.8613001876103")),
+                       ("respiratory_rate", ("13.83", "12.74", "13.29591836734694")),
+                       ("blood_oxygen", ("96.33", "96.57", "96.42857142857143"))):
+        H.ingest_shortcut(f"JARVIS-HEALTH 2\nsent={sent}\npart={part}\n#{part}\n"
+                          + "\n".join(f"{f(d)};{v}" for d, v in zip((d2, d1, mid), rows)) + "\nend")
+    # a night that ended long before the phone sent it lives in the daily record only
+    body.record("sleep_hours", 8.04, (mid + dt.timedelta(seconds=1)).timestamp())
+
+    check("one reading is rounded the way a person says it",
+          ask("how's my hrv") == "Your heart rate variability is 146 ms today.", ask("how's my hrv"))
+    check("sleep is found however early the night ended", ask("how did i sleep")
+          == "You slept 8 hours and 2 minutes last night.", ask("how did i sleep"))
+    check("steps, with a comma", ask("how many steps today").startswith("3,574 steps, as of "), ask("how many steps today"))
+    check("'how active have i been' answers with what his watch does send",
+          ask("how active have i been today").startswith("You've burned 154 active calories"), ask("how active have i been today"))
+    check("breathing", ask("what's my breathing rate") == "Your breathing rate is 13 a minute today.")
+    al = ask("what does my watch say")
+    check("asked for everything, he gets all eight, the moment first",
+          al == "Your heart rate is 82 bpm, as of 23 minutes ago; your resting heart rate is 58 bpm; 3,574 steps; "
+                "you've burned 154 active calories; you slept 8 hours and 2 minutes last night; your heart rate "
+                "variability is 146 ms; your breathing rate is 13 a minute; your blood oxygen is 96%.", al)
+
+    con = body._connect()
+    rows = {(d, m): v for d, m, v in con.execute("SELECT day, metric, value FROM health_daily")}
+    check("the earlier days the phone sends are kept too, so his normal is known sooner",
+          rows.get((d1.date().isoformat(), "resting_heart_rate")) == 59
+          and rows.get((d2.date().isoformat(), "resting_heart_rate")) == 61
+          and abs(rows.get((d1.date().isoformat(), "hrv"), 0) - 127.99) < 0.01
+          and rows.get((mid.date().isoformat(), "resting_heart_rate")) == 58, rows)
+    con.execute("DELETE FROM health_daily WHERE metric='sleep_hours'")
+    con.commit()
+    con.close()
+    body.record("sleep_hours", 6.5, (d1 + dt.timedelta(hours=8)).timestamp())
+    check("a night from another day is said to be that day's", ask("how did i sleep")
+          == f"The last I have is from {d1.strftime('%A')}: you slept 6 hours and 30 minutes.", ask("how did i sleep"))
+
+
 def docs() -> None:
     print("\n-- his instructions --")
     doc = (HERE.parents[2] / "docs" / "APPLE_WATCH_SETUP.md").read_text(encoding="utf-8")
@@ -477,6 +552,7 @@ def main() -> int:
     parser(wf)
     feed(wf)
     late_check_in()
+    aloud()
     docs()
     print(f"\n{'ALL PASS' if not fails else f'{len(fails)} FAILED'}")
     return 1 if fails else 0

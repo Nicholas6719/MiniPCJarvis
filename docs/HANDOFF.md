@@ -6289,3 +6289,30 @@ in days, and one minute went wrong in four ways. All four are gated by
   same facts again. New units are still sent, and still sound: emergency mode is his (2026-11-13).
 - OPEN, HIS CHOICE: the sounding "Still to do" follow-up has gone out after all 97 reminders since 11-07;
   two were ever marked done (11-10, 11-24). Not changed: he asked for it and asked for the sound.
+
+### 2026-12-25, afternoon - iCloud and his watch are connected, and heart rate was a sum
+- HIS PART IS DONE: new app-specific password accepted 14:16; first watch feed 14:22 (6 events, all five
+  parts). Resting heart rate, steps, calories, HRV, sleep, breathing and blood oxygen all came through,
+  so the "Oxygen Saturation" type name is right.
+- HEART RATE CAME AS 639. The Shortcut grouped it by hour, and Shortcuts ADDS UP a group's samples for
+  heart rate (1,172 for one sleeping hour) while averaging breathing and blood oxygen. The range check
+  refused it, but an hour of two samples would sum to a believable 140. Now: the Shortcut sends the ONE
+  newest sample of the last 7 days (no grouping, Latest First, Limit 1), and `readings_from` refuses any
+  heart rate section with more than one line. The copy on his phone is edited by hand (Claude on his
+  Mac), not reinstalled, so his permissions and the Messages automation stay.
+- STEPS ARE COUNTED TWICE. Shortcuts adds the iPhone's steps to the watch's: 35,632 sent for 12-24, 19,761
+  in the Health app; 5,173 against 3,574 on 12-25. Fixed on the phone, not here: a "Source is <his Apple
+  Watch>" filter on the Steps lookup, added by hand (the name is his, so the generated file has none).
+- WHAT HE HEARD WAS WRONG TOO: "what does my watch say" gave three readings of eight, numbers came out as
+  145.861, and a night that ended more than six hours before the phone sent it was "I don't have a recent
+  sleep reading". Now all eight, rounded; once-a-day values are judged by their DAY, not by three hours;
+  `get_health` falls back to `health_daily`. "How active have I been" answers with active calories (exercise
+  minutes are not sent). The earlier days of each once-a-day reading are kept too (`_keep_history`).
+- KNOWN LIMIT: the once-a-day block runs on the first Messages open after 5 AM. Opened at 5:10 and then
+  back to sleep, that night is recorded short, and HRV, breathing and oxygen are the morning's averages.
+- `/icloud`: a code sent before the address was dropped and asked for again; it is now kept and used.
+  Outside a setup, only a message that IS a code counts (`icloud.only_a_code`): four four-letter words
+  in a row ("tell them that they") used to be read as a code and deleted from the chat.
+- The raw notes are kept in `%APPDATA%\JARVIS\health_last_<part>.txt`, newest only: look there first.
+- The automation runs when Messages comes on screen, not every five minutes; five minutes is how often
+  JARVIS looks. More apps can be added to the same automation for more readings.

@@ -189,7 +189,7 @@
 								<key>Values</key>
 								<dict>
 									<key>Number</key>
-									<string>1</string>
+									<string>7</string>
 									<key>Unit</key>
 									<integer>16</integer>
 								</dict>
@@ -202,15 +202,13 @@
 					<string>WFContentPredicateTableTemplate</string>
 				</dict>
 				<key>WFContentItemLimitEnabled</key>
-				<false/>
+				<true/>
+				<key>WFContentItemLimitNumber</key>
+				<integer>1</integer>
 				<key>WFContentItemSortOrder</key>
-				<string>Oldest First</string>
+				<string>Latest First</string>
 				<key>WFContentItemSortProperty</key>
 				<string>Start Date</string>
-				<key>WFHKSampleFilteringFillMissing</key>
-				<true/>
-				<key>WFHKSampleFilteringGroupBy</key>
-				<string>Hour</string>
 				<key>WFHKSampleFilteringUnit</key>
 				<string>count/min</string>
 			</dict>

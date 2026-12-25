@@ -267,6 +267,8 @@ class TelegramBridge:
             email, code = _ic.parse_credentials(t)
             if not code:
                 return False                              # ordinary speech
+            if not email and not _ic.only_a_code(t):
+                return False       # "tell them that they..." is four words, not a code
             # a bare code with no setup running: he is clearly answering an
             # earlier guide, or pasting on his own initiative - take it
         if is_cmd:
@@ -301,6 +303,10 @@ class TelegramBridge:
         if email:
             pending["email"] = email
         self._icloud_pending = pending
+        if email and not code:
+            # he pasted the code first and was asked for the address: this is the
+            # answer, so the code he already sent is used, never asked for again
+            code = pending.pop("code", None)
         if not code:
             if email:
                 await self._send(f"Got it: {email}. Now paste the sixteen-letter code, sir.")

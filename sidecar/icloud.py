@@ -749,6 +749,13 @@ def parse_credentials(text: str) -> tuple[str | None, str | None]:
     return email, code
 
 
+def only_a_code(text: str) -> bool:
+    """True when the whole message is one code as Apple writes it: dashed, or the
+    sixteen letters run together. Four spaced words may be a sentence of his, and
+    outside a setup a sentence must never be taken for a code and deleted."""
+    return bool(re.fullmatch(r"[a-z]{4}-[a-z]{4}-[a-z]{4}-[a-z]{4}|[a-z]{16}", (text or "").strip(), re.I))
+
+
 def guide_text(known_email: str | None) -> str:
     """The two steps, in his hand."""
     who = (f"I'll use {known_email} as your Apple ID; if that's wrong, send the right email with the code."

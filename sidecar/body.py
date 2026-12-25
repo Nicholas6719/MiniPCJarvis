@@ -109,6 +109,25 @@ def today_value(metric: str, day: str) -> float | None:
                 pass
 
 
+def latest(metric: str) -> tuple[str, float, float] | None:
+    """(day, value, when) of the newest day kept for one metric, or None."""
+    con = None
+    try:
+        con = _connect()
+        r = con.execute("SELECT day, value, ts FROM health_daily WHERE metric=? ORDER BY day DESC LIMIT 1",
+                        (metric,)).fetchone()
+        return (str(r[0]), float(r[1]), float(r[2])) if r else None
+    except Exception:
+        log.debug("could not read the latest health value", exc_info=True)
+        return None
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except Exception:
+                pass
+
+
 def baseline(metric: str, day: str) -> float | None:
     """The median of the 30 days BEFORE `day`, or None under 7 days of data."""
     d = dt.date.fromisoformat(day)

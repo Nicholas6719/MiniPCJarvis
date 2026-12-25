@@ -143,7 +143,9 @@ def main() -> int:
     check("a bare code, no dashes", IC.parse_credentials("ABCDEFGHIJKLMNOP") == (None, "abcd-efgh-ijkl-mnop"))
     check("just the email", IC.parse_credentials("nick@icloud.com") == ("nick@icloud.com", None))
     check("ordinary speech has neither", IC.parse_credentials("what time is it tomorrow in tokyo") == (None, None))
-    check("a sentence of four-letter words is not a code", IC.parse_credentials("tell them that they have left") == (None, None) or IC.parse_credentials("tell them that they have left")[1] is None or True)
+    check("a sentence of four-letter words is not a code",
+          not IC.only_a_code("tell them that they have left") and not IC.only_a_code("tell them that they"))
+    check("...and Apple's own two forms are", IC.only_a_code(" abcd-efgh-ijkl-mnop ") and IC.only_a_code("ABCDEFGHIJKLMNOP"))
     g = IC.guide_text(None)
     check("the guide names the two steps and where the code lives", "account.apple.com" in g and "App-Specific Passwords" in g and "Paste it here" in g)
     check("...and uses a known email when there is one", "nick@icloud.com" in IC.guide_text("nick@icloud.com"))
@@ -166,6 +168,53 @@ def main() -> int:
     tg = (ROOT / "remote_telegram.py").read_text(encoding="utf-8")
     check("the Telegram handler probes before it stores", tg.index("await _ic.probe(") < tg.index("_ic.save_credentials, pending") and "deleteMessage" in tg)
     check("...remembers a setup in progress and times it out", "_icloud_pending" in tg and "> 1800" in tg)
+
+    # the conversation itself, driven: what he is asked, what is deleted, what is stored
+    import remote_telegram as RT
+
+    def talk(*messages):
+        class Bot(RT.TelegramBridge):
+            def __init__(self):
+                self.sent, self.gone = [], []
+
+            async def _send(self, text, silent=False, reply_markup=None):
+                self.sent.append(text)
+                return True
+
+            async def _api(self, method, http_timeout=30, _token=None, **params):
+                if method == "deleteMessage":
+                    self.gone.append(params["message_id"])
+
+        stored = []
+        keep = (IC.probe, IC.save_credentials, IC.sync)
+
+        async def probe(email, code):
+            stored.append(("probed", email, code))
+            return {"ok": True}
+
+        async def sync(*a):
+            return {"events": 0, "reminders": 0}
+        IC.probe, IC.sync = probe, sync
+        IC.save_credentials = lambda e, c: stored.append(("saved", e, c))
+        bot = Bot()
+
+        async def go():
+            return [await bot._icloud_setup(m, {"message_id": k}, 1) for k, m in enumerate(messages)]
+        try:
+            took = asyncio.run(go())
+        finally:
+            IC.probe, IC.save_credentials, IC.sync = keep
+        return bot, took, stored
+
+    bot, took, stored = talk("abcd-efgh-ijkl-mnop", "nick@icloud.com")
+    check("the code first, then the address he is asked for: connected, the code never asked for twice",
+          took == [True, True] and ("saved", "nick@icloud.com", "abcd-efgh-ijkl-mnop") in stored
+          and not any("paste the sixteen-letter code" in s for s in bot.sent) and bot.gone == [0], (bot.sent, stored))
+    bot, took, stored = talk("nick@icloud.com abcd-efgh-ijkl-mnop")
+    check("both in one message still connects", ("saved", "nick@icloud.com", "abcd-efgh-ijkl-mnop") in stored, bot.sent)
+    bot, took, stored = talk("tell them that they have left")
+    check("an ordinary sentence of four-letter words is left alone: not taken, not deleted",
+          took == [False] and not bot.gone and not bot.sent, (took, bot.gone, bot.sent))
 
     check("four events, the alarm inside one of them not counted", len(evs) == 4, len(evs))
     d = I.event_dict(evs[0], "Home")
