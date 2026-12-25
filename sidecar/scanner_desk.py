@@ -3250,17 +3250,18 @@ class ScannerDesk:
     # 152.6 MHz came on the air and stayed. It is on no channel of his; the
     # scanner's own Close Call feature found it and kept going back - 7,970
     # stops and 39 hours in two and a half days, with not one real sentence.
-    # Every other channel lost two thirds of its traffic, Framingham Fire was
-    # caught in half-second scraps, and the Christmas Eve storm went by without
-    # a word he could be told. Every health check said the scanner was working,
-    # and it was: it was listening to that.
+    # His other channels lost two thirds of their traffic or more (Ashland Fire
+    # 107 a day to 9). Every health check said the scanner was working, and it
+    # was: it was listening to that.
     HOG_WINDOW_S = 7200.0
     HOG_SHARE = 0.25              # of all the time in the window
     HOG_MIN_HITS = 60
     HOG_WORDED = 0.02             # at most this share understood: nobody is talking on it
     HOG_LOCKS_A_DAY = 3
-    # ...and the damage itself, whatever the cause: a channel of his own town
-    # that was clear enough to follow last week and is not today.
+    # ...and a separate fault, whatever its cause: a channel of his own town that
+    # was clear enough to follow last week and is not today. Framingham Fire
+    # comes in weak on some days (3% understood in the Christmas Eve storm, with
+    # 1,192 transmissions), and nothing said so.
     FAINT_WINDOW_S = 3 * 3600.0
     FAINT_MIN_HITS = 80
     FAINT_NORM = 0.10             # a channel normally below this never was readable (digital)

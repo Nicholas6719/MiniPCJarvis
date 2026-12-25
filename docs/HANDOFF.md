@@ -6211,11 +6211,17 @@ in days, and one minute went wrong in four ways. All four are gated by
   and its permissions, and the Messages automation. It stops for him at every password
   and code.
 
-### 2026-12-25 - the audit: a scanner listening to nothing, and the storm it hid
-- ROOT CAUSE: an unnamed signal on 152.6 MHz (probably a Close Call hit; `close_call_hits_with_scan`
-  is on) held the scanner from 12-23 02:22: 7,970 stops, 39 hours, no real words. Framingham Fire
-  fell from 21% understood to 1-3%, and the 12-24 storm (1,192 Framingham Fire transmissions) gave
-  him two contentless messages. Every health check was green. LOCKED OUT on the scanner 12-25 09:59
+### 2026-12-25 - the audit: a scanner listening to nothing, and a storm not understood
+- TWO SEPARATE FAULTS (the commit message d90fda8 wrongly blames the first for the storm).
+  (1) The airtime hog below: other channels' traffic fell to a third or less. FIXED.
+  (2) NOT FIXED: Framingham Fire (483.7625) arrives WEAK. Median margin above the noise floor is
+  30-85 on most days, against about 95-160 on his other channels, and understood words follow it:
+  1% on 12-15 and 3% on 12-18, before the hog existed; 21% on 12-23 with the hog on all day; 3% on
+  the 12-24 storm. That is reception (antenna, position, or something sharing the frequency), not
+  the audio cable and not software. `_faint` now tells him when it happens.
+- FAULT 1: an unnamed signal on 152.6 MHz (probably a Close Call hit; `close_call_hits_with_scan`
+  is on) held the scanner from 12-23 02:22: 7,970 stops, 39 hours, no real words. Every health
+  check was green. LOCKED OUT on the scanner 12-25 09:59
   with 153.1325 and 153.14 (console drafts/apply, backup `20261225-095901-before-write.json`).
   Undo: Lockouts in the console. What 152.6 is was not identified.
 - `_check_airtime` (every 10 min): an UNNAMED frequency with 25%+ of two hours, 60+ stops and at most

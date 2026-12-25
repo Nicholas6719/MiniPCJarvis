@@ -1,9 +1,10 @@
-"""The audit of 2026-12-25: two and a half days in which the scanner listened
-to nothing, and what that hid.
+"""The audit of 2026-12-25: a scanner that spent two and a half days listening
+to nothing, and a storm on a channel too weak to follow.
 
 From 02:22 on 2026-12-23 an unnamed signal on 152.6 MHz held the scanner: 7,970
-stops, 39 hours, not one real sentence. The Christmas Eve storm went by with two
-"unusually busy" messages. Under it sat older faults: calls that stayed open for
+stops, 39 hours, not one real sentence. Separately, Framingham Fire's signal was
+weak on Christmas Eve and the storm came to him as two "unusually busy" messages.
+Under them sat older faults: calls that stayed open for
 hours on "Mm-hmm." and took in other calls' engines, "Medical Nine Mary Drive",
 "Now a medical call.", a raw transcript sent as an update, a morning summary that
 led with Boston. Every rule here was replayed on the real days before shipping.
