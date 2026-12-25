@@ -209,10 +209,13 @@ def _measure_frames(cam, stature_cm: float, seconds: float = 3.0) -> dict[str, f
     """Median over a few seconds of frames; None if he was never fully seen."""
     import cv2
     import numpy as np
-    import mediapipe as mp
-    from mediapipe.tasks.python import BaseOptions, vision
+    # BEFORE mediapipe: its drawing helper imports matplotlib as it loads, and
+    # with the stub after it the camera could never have measured him, model
+    # or no model (found 2026-12-25, when the model first existed to run)
     from vision_hands import _stub_matplotlib
     _stub_matplotlib()
+    import mediapipe as mp
+    from mediapipe.tasks.python import BaseOptions, vision
     lm = vision.PoseLandmarker.create_from_options(
         vision.PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=_pose_model())))
     got: list[dict] = []

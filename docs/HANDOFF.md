@@ -6217,8 +6217,12 @@ in days, and one minute went wrong in four ways. All four are gated by
   (2) NOT FIXED: Framingham Fire (483.7625) arrives WEAK. Median margin above the noise floor is
   30-85 on most days, against about 95-160 on his other channels, and understood words follow it:
   1% on 12-15 and 3% on 12-18, before the hog existed; 21% on 12-23 with the hog on all day; 3% on
-  the 12-24 storm. That is reception (antenna, position, or something sharing the frequency), not
-  the audio cable and not software. `_faint` now tells him when it happens.
+  the 12-24 storm. Not the audio cable, not software. `_faint` now tells him when it happens.
+  AND PROBABLY NOT HIS ANTENNA: the signal has two levels. From 12-10 17:19 to 12-11 06:22 and from
+  12-20 18:11 to 12-21 16:46 it sat at ~205-215 (545 of 548 transmissions of 2 s or more), then went
+  from 208 to 67 in 32 seconds while his other channels did not move. That points to the sending
+  side (a different transmitter, site or power; inferred, not confirmed). Understood words, 2 s+:
+  47% strong, 19% weak. A better antenna could still help the weak level.
 - FAULT 1: an unnamed signal on 152.6 MHz (probably a Close Call hit; `close_call_hits_with_scan`
   is on) held the scanner from 12-23 02:22: 7,970 stops, 39 hours, no real words. Every health
   check was green. LOCKED OUT on the scanner 12-25 09:59
@@ -6251,5 +6255,10 @@ in days, and one minute went wrong in four ways. All four are gated by
   `test_perfect3` failed on Christmas Day. `build_sidecar.cmd` was LF-only and cmd misread it once a
   line was added; `.gitattributes` pins CRLF for .cmd/.bat. Gate: `tests/test_dec25_audit.py`.
 - OPEN, HIS: the iCloud app-specific password (401) and the watch setup
-  (`apple/MAC_COMPUTER_USE_SETUP.md`); yes/no on the 9 MB pose model; the weak audio cable (-34 dBFS,
-  the console suggests a TRRS splitter or USB adapter).
+  (`apple/MAC_COMPUTER_USE_SETUP.md`); the weak audio cable (-34 dBFS, the console suggests a TRRS
+  splitter or USB adapter).
+- MEASURE ME: he approved the pose model (Google, 9,398,198 bytes, MD5 matched the server's, sha256 in
+  the spec). It is git-ignored like the other models and bundled by the spec, so a fresh clone must
+  download it. `_measure_frames` imported mediapipe BEFORE stubbing matplotlib, so the camera path
+  could never have run; fixed. Gated with the real model on a drawn figure of known proportions. Not
+  yet run on him, or through the camera in the installed build.

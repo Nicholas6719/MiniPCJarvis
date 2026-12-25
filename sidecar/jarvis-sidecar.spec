@@ -58,7 +58,10 @@ datas += [("data/ma_towns.csv", "data")]
 datas += [("models/face_detection_yunet_2023mar.onnx", "models"),
           ("models/object_detection_yolox_2022nov.onnx", "models"),
           ("models/face_recognition_sface_2021dec.onnx", "models"),
-          ("models/hand_landmarker.task", "models")]
+          ("models/hand_landmarker.task", "models"),
+          # Google's pose model, for "measure me" (body_fit.py). Downloaded with
+          # his OK on 2026-12-25; sha256 4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad
+          ("models/pose_landmarker_full.task", "models")]
 
 # mediapipe was installed with --no-deps (its declared opencv-contrib dependency
 # would fight the opencv-python everything else uses; plain cv2 satisfies every

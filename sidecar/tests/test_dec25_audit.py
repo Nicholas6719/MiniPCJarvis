@@ -339,6 +339,54 @@ async def the_checkup() -> None:
         B.LAST_SEARCH.update(real[3])
 
 
+def measuring() -> None:
+    print("\n-- 'measure me': the real pose model, on a figure drawn to known proportions --")
+    import cv2
+    import numpy as np
+    import body_fit as B
+    src = (ROOT / "body_fit.py").read_text(encoding="utf-8")
+    check("matplotlib is stubbed before mediapipe loads (the camera could never have worked)",
+          src.index("_stub_matplotlib()\n") < src.index("import mediapipe as mp"))
+    check("the model ships in the bundle", "models/pose_landmarker_full.task" in
+          (ROOT / "jarvis-sidecar.spec").read_text(encoding="utf-8"))
+    check("...and is here to be measured with", B.camera_available())
+    H, W, c, top, tall = 1080, 810, 405, 160, 800
+    skin, shirt, pant = (150, 180, 225), (140, 60, 30), (70, 50, 40)
+    im = np.full((H, W, 3), (200, 205, 210), np.uint8)
+    cv2.rectangle(im, (0, top + tall), (W, H), (120, 130, 140), -1)
+    at = lambda f: top + int(f * tall)                                  # noqa: E731
+    sy, hy, ky, ay, sw, hw = at(.182), at(.47), at(.715), at(.961), 92, 52
+    for s in (-1, 1):
+        cv2.line(im, (c + s * hw, hy), (c + s * (hw + 6), ky), pant, 58, cv2.LINE_AA)
+        cv2.line(im, (c + s * (hw + 6), ky), (c + s * (hw + 8), ay - 6), pant, 42, cv2.LINE_AA)
+        cv2.ellipse(im, (c + s * (hw + 16), ay + 14), (28, 13), 0, 0, 360, (30, 30, 30), -1)
+        elbow, wrist = (c + s * (sw + 40), sy + 145), (c + s * (sw + 62), sy + 262)
+        cv2.line(im, (c + s * sw, sy + 8), elbow, shirt, 42, cv2.LINE_AA)
+        cv2.line(im, elbow, wrist, skin, 28, cv2.LINE_AA)
+        cv2.circle(im, (wrist[0] + s * 4, wrist[1] + 20), 18, skin, -1)
+    cv2.fillPoly(im, [np.array([(c - sw - 14, sy - 8), (c + sw + 14, sy - 8), (c + hw + 30, hy + 15),
+                                (c - hw - 30, hy + 15)])], shirt)
+    cv2.line(im, (c, sy - 30), (c, sy), skin, 42)
+    cv2.ellipse(im, (c, top + 58), (42, 58), 0, 0, 360, skin, -1)
+    cv2.ellipse(im, (c, top + 30), (44, 34), 0, 180, 360, (30, 40, 60), -1)
+    for s in (-1, 1):
+        cv2.circle(im, (c + s * 16, top + 52), 5, (40, 30, 30), -1)
+    cv2.line(im, (c, top + 58), (c - 3, top + 76), (110, 140, 190), 3)
+    cv2.ellipse(im, (c, top + 92), (14, 5), 0, 0, 180, (80, 80, 170), 2)
+
+    class Cam:
+        def __init__(self, frame):
+            self.data, self.n = cv2.imencode(".jpg", frame)[1].tobytes(), 0
+
+        def frame_after(self, _seq, timeout=1.0):
+            self.n += 1
+            return self.data, self.n
+    got, want = B._measure_frames(Cam(im), 180.0, 2.0), B.estimates(180.0)
+    check("a man drawn 180 cm tall is measured within a fifth of his proportions", got and all(
+        abs(got[k] - want[k]) <= 0.2 * want[k] for k in ("shoulder_width", "torso", "thigh", "shank", "upper_arm")), got)
+    check("an empty room measures nobody", B._measure_frames(Cam(np.full((H, W, 3), 200, np.uint8)), 180.0, 1.0) is None)
+
+
 def the_rest() -> None:
     print("\n-- the wake, the recogniser, the nights --")
     orch = (ROOT / "orchestrator.py").read_text(encoding="utf-8")
@@ -376,6 +424,7 @@ async def main() -> int:
     await lockout_path()
     await airtime()
     the_rest()
+    measuring()
     await the_checkup()
     print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
     return 1 if FAILS else 0
