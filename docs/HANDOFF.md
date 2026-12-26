@@ -6334,3 +6334,7 @@ in days, and one minute went wrong in four ways. All four are gated by
   resting samples and Shortcuts adds them. His kept values (59, 58) were right and untouched, but an empty
   day would have been filled with 115, a believable illness. `health._added_up` refuses a resting value
   1.7 times his last kept one (over 100 with nothing kept), both for history and for today.
+- Gated build OK (6,430 PASS lines), installed 09:36:49 with the Iron Man session paused by him; model ready
+  in 26 s, every diagnostic ok. The first build stopped on `test_storm_watch`, which had 2 PM history only
+  when run in the afternoon; it now has every hour. While the game's play tests run, Windows pages the model
+  out (25 MB of 14 GB left in memory): a restart then may find no room, so install when Unity is closed.
