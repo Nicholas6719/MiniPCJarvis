@@ -153,6 +153,10 @@ async def unusual() -> None:
             hit(a + i * 500 / n, "Framingham", "", name=name)
         return a + 501
     for day in range(1, 13):
+        # the desk was listening at every hour, as it is in his house: without this the
+        # test had history for 14:00 only when it was RUN in the afternoon (2026-12-26)
+        for hour in range(24):
+            hit((midnight - dt.timedelta(days=day)).timestamp() + hour * 3600 + 60, "Natick", "", name="Another FD")
         spell(day, 8, 19, 30 + day % 3)                     # the radio test, every morning
         spell(day, 10 + day, 0, 20 + day % 4)               # an ordinary busy spell, never at the same hour
     d = SD.ScannerDesk()
