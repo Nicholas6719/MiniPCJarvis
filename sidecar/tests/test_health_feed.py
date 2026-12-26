@@ -533,6 +533,38 @@ def aloud() -> None:
           == f"The last I have is from {d1.strftime('%A')}: you slept 6 hours and 30 minutes.", ask("how did i sleep"))
 
 
+def two_resting_readings() -> None:
+    """2026-12-26, his real note: two resting readings of the 24th arrived added up."""
+    print("\n-- two resting heart rates in one day --")
+    import body
+    from tools import health as H
+    now = dt.datetime.now().replace(microsecond=0)
+    mid = now.replace(hour=0, minute=0, second=20)
+    f = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S")
+    d = [mid - dt.timedelta(days=i) for i in range(4)]
+
+    def send(rows):
+        return H.ingest_shortcut(f"JARVIS-HEALTH 2\nsent={f(now)}\npart=core\n#resting_heart_rate\n"
+                                 + "".join(f"{f(w)};{v}\n" for w, v in rows) + "end")
+
+    def kept(w):
+        return body.today_value("resting_heart_rate", w.date().isoformat())
+
+    con = body._connect()
+    con.execute("DELETE FROM health_daily WHERE metric='resting_heart_rate'")
+    con.commit()
+    con.close()
+    send([(d[2], 115), (d[1], 0)])
+    check("the very first one, added up, is not believed", kept(d[2]) is None and kept(d[1]) is None, kept(d[2]))
+    r = send([(d[2], 115), (d[1], 0), (d[0], 52)])
+    check("today's own reading is still taken", kept(d[0]) == 52 and r["readings"].get("resting_heart_rate") == 52, r)
+    check("...and the added-up day stays empty", kept(d[2]) is None and kept(d[1]) is None, kept(d[2]))
+    r = send([(d[0], 104)])
+    check("today's added up is refused too, and the good one kept", kept(d[0]) == 52 and r["stored"] == 0, (kept(d[0]), r))
+    send([(d[3], 80)])
+    check("a real raised day is still kept", kept(d[3]) == 80, kept(d[3]))
+
+
 def docs() -> None:
     print("\n-- his instructions --")
     doc = (HERE.parents[2] / "docs" / "APPLE_WATCH_SETUP.md").read_text(encoding="utf-8")
@@ -556,6 +588,7 @@ def main() -> int:
     feed(wf)
     late_check_in()
     aloud()
+    two_resting_readings()
     docs()
     print(f"\n{'ALL PASS' if not fails else f'{len(fails)} FAILED'}")
     return 1 if fails else 0

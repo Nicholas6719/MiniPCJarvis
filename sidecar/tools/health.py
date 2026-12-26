@@ -330,6 +330,19 @@ def readings_from(parsed: dict, now=None) -> list[tuple[str, float, float]]:
     return out
 
 
+def _added_up(metric: str, value: float) -> bool:
+    """Shortcuts ADDS the samples of a group, and a day can hold two resting heart
+    rates (2026-12-26: his 12-24 came as 115, the 25th as 0). 115 is a believable
+    number and would read as an illness, so a day near double his last kept one is
+    refused; with nothing kept to compare, anything over 100 is. A real climb (58
+    to 95) is still far below double and is kept."""
+    if metric != "resting_heart_rate":
+        return False
+    import body
+    known = body.latest(metric)
+    return value >= 1.7 * known[1] if known else value > 100
+
+
 def _keep_history(parsed: dict) -> int:
     """The phone sends the last two or three days of the once-a-day averages, not
     only today's. An earlier day with nothing kept is filled in, so his own normal is
@@ -347,7 +360,7 @@ def _keep_history(parsed: dict) -> int:
         _spoken, _unit, lo, hi = METRICS[name]
         for w, v in _buckets(rows):
             v = _normalise(name, v)
-            if (w.date() < sent.date() and v > 0 and lo <= v <= hi
+            if (w.date() < sent.date() and v > 0 and lo <= v <= hi and not _added_up(name, v)
                     and body.today_value(name, w.date().isoformat()) is None):
                 body.record(name, v, (dt.datetime.combine(w.date(), dt.time(12))).timestamp())
                 kept += 1
@@ -363,6 +376,9 @@ def ingest_shortcut(notes: str, source: str = "icloud") -> dict:
         stored, readings = [], {}
         _keep_history(parsed)
         for metric, value, taken in readings_from(parsed):
+            if _added_up(metric, value):
+                log.info("health: %s %.0f ignored, two readings added together", metric, value)
+                continue
             if _store(metric, value, taken, source=source):
                 stored.append(metric)
                 readings[metric] = _normalise(metric, value)

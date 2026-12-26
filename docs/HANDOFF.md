@@ -6321,3 +6321,16 @@ in days, and one minute went wrong in four ways. All four are gated by
 - The raw notes are kept in `%APPDATA%\JARVIS\health_last_<part>.txt`, newest only: look there first.
 - The automation runs when Messages comes on screen, not every five minutes; five minutes is how often
   JARVIS looks. More apps can be added to the same automation for more readings.
+
+## 2026-12-26: "Protected health data is inaccessible", and a resting heart rate of 115
+
+- He sent the notification from 8:26 and asked whether the Shortcut works. It does: 17 runs' worth of
+  events arrived between 06:36 and 08:32, the once-a-day set at 06:34, all deleted after reading. The message is
+  iOS refusing Health while the phone is LOCKED (Messages on screen as it locks, or a reply from the lock
+  screen). That one run sends nothing; the next open sends everything. Nothing to fix, nothing lost.
+- JARVIS was closed 22:46-06:00 on purpose: he had the Iron Man session pause him for memory and fans. The
+  14 events waiting in iCloud were all read at 06:01.
+- FOUND ON THE WAY: the phone sent resting heart rate 115 for 12-24 and 0 for 12-25. A day can hold two
+  resting samples and Shortcuts adds them. His kept values (59, 58) were right and untouched, but an empty
+  day would have been filled with 115, a believable illness. `health._added_up` refuses a resting value
+  1.7 times his last kept one (over 100 with nothing kept), both for history and for today.
